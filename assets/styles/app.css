@@ -341,7 +341,8 @@ input[type="number"], select {
 .bulk { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; font-size: var(--step--1); color: var(--ink-soft); margin-bottom: 0.5rem; }
 .bulk label { display: flex; align-items: center; gap: 0.4rem; }
 .bulk input { width: 4.5rem; }
-.positions-scroll { overflow-x: auto; }
+/* Positioned, so it clips the absolute .visually-hidden labels inside. Otherwise they widen the page on a phone. */
+.positions-scroll { overflow-x: auto; position: relative; }
 .positions-table th, .positions-table td { padding: 0.35rem 0.55rem; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--rule-soft); }
 .positions-table thead th { color: var(--ink-faint); font-weight: 500; border-bottom-color: var(--rule); }
 .positions-table .left { text-align: left; }
