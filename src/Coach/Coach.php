@@ -41,6 +41,8 @@ final class Coach
     public const float WING = 0.05;
     public const float WIDE_WING = 0.10;
     public const float IDEA_IV_RANK = 0.30;
+    /** Front-month delta of the strike of a calendar that leans with the plan: out of the money, but within reach. */
+    public const float CALENDAR_LEAN_DELTA = 0.35;
 
     private readonly float $target;
     private readonly \DateTimeImmutable $entryExpiry;
@@ -449,15 +451,64 @@ final class Coach
             $suggestions[] = $this->idea(Stance::Defensive, \sprintf('%s credit spread, short at %.2fΔ, wing 5%% out', ucfirst($name), $delta), [$short, $wing], true);
         }
 
+        $reasons = [$rich
+            ? \sprintf('Buying power is free (%s used) and IV rank is %d: premium is rich.', self::pct($usage), round($ivRank * 100))
+            : \sprintf('IV rank is %d: premium is cheap. A calendar spread is long vega: it gains if IV rises while the stock stays near its strike, and it risks only the debit. Waiting is fine too; if you trade, keep the risk defined.', round($ivRank * 100))];
+        if (!$rich && TradingGoal::Acquire !== $goal) {
+            [$calendar, $blocked] = $this->calendar($side);
+            array_unshift($suggestions, $calendar);
+            if (null !== $blocked) {
+                $reasons[] = $blocked;
+            }
+        }
+
         $suggestions = array_values(array_filter($suggestions));
         if ([] === $suggestions) {
             return null;
         }
-        $reason = $rich
-            ? \sprintf('Buying power is free (%s used) and IV rank is %d: premium is rich.', self::pct($usage), round($ivRank * 100))
-            : \sprintf('IV rank is %d: premium is cheap, and waiting is fine. If you trade, keep the risk defined.', round($ivRank * 100));
 
-        return new Advice($rich ? Flag::Yellow : Flag::Green, \sprintf('New trade ideas, %s (%d DTE)', $expiry->format('M j'), TradingCalendar::calendarDays($this->market->state->date, $expiry)), [$reason], [], $suggestions);
+        return new Advice($rich ? Flag::Yellow : Flag::Green, \sprintf('New trade ideas, %s (%d DTE)', $expiry->format('M j'), TradingCalendar::calendarDays($this->market->state->date, $expiry)), $reasons, [], $suggestions);
+    }
+
+    /**
+     * A calendar spread for cheap premium: at the money for a neutral plan, out of the money on the side the plan
+     * leans to. Returns the suggestion, or the reason there is none.
+     *
+     * @param OptionRight|null $side the right the coach would sell: puts lean bullish, calls bearish
+     *
+     * @return array{?Suggestion, ?string}
+     */
+    private function calendar(?OptionRight $side): array
+    {
+        $front = $this->entryExpiry;
+        $back = StrategyBuilder::defaultBackExpiry($this->market, $front);
+        if ($back <= $front) {
+            return [null, null];
+        }
+        // The vol surface adds the event's variance only to expiries after it: the back month would lose it after the report.
+        $earnings = $this->game->market->nextEarnings;
+        if (null !== $earnings && $earnings->date > $front && $earnings->date <= $back) {
+            return [null, \sprintf('No calendar: earnings on %s fall between its expiries, and the back month loses its earnings premium after the report.', $earnings->date->format('M j'))];
+        }
+
+        [$right, $strike] = match ($side) {
+            null => [OptionRight::Call, StrikeFinder::nearest($this->market, $front, $this->market->spot())],
+            OptionRight::Put => [OptionRight::Call, StrikeFinder::byDelta($this->market, OptionRight::Call, $front, self::CALENDAR_LEAN_DELTA)],
+            OptionRight::Call => [OptionRight::Put, StrikeFinder::byDelta($this->market, OptionRight::Put, $front, self::CALENDAR_LEAN_DELTA)],
+        };
+        $short = Contract::option($right, $strike, $front);
+        $long = Contract::option($right, StrikeFinder::nearest($this->market, $back, $strike), $back);
+        $text = \sprintf(
+            '%s calendar at %s, sell %s at %d%% IV, buy %s at %d%% IV',
+            OptionRight::Call === $right ? 'Call' : 'Put',
+            Contract::formatStrike($strike),
+            $front->format('M j'),
+            round($this->market->iv($short) * 100),
+            $back->format('M j'),
+            round($this->market->iv($long) * 100),
+        );
+
+        return [$this->idea(Stance::Neutral, $text, [new OrderLeg($short, -1), new OrderLeg($long, 1)], true), null];
     }
 
     /**

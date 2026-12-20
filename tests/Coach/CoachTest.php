@@ -13,8 +13,11 @@ use App\Coach\TradeGrouper;
 use App\Game\Direction;
 use App\Game\Game;
 use App\Game\TradingGoal;
+use App\Market\EarningsEvent;
+use App\Market\TradingCalendar;
 use App\Pricing\OptionRight;
 use App\Tests\Support\CoachFixture;
+use App\Tests\Support\MarketFixture;
 use App\Trading\Contract;
 use App\Trading\MarginCalculator;
 use App\Trading\Position;
@@ -194,6 +197,53 @@ final class CoachTest extends TestCase
         self::assertLessThanOrEqual(Coach::DEFINED_SIZE * 100_000, TradeGrouper::maxLoss($legs, $condor->netPrice));
     }
 
+    public function testCheapPremiumSuggestsACalendar(): void
+    {
+        $game = CoachFixture::game(ivRank: 0.1);
+        $ideas = $this->ideas($game);
+        $calendar = $this->calendar($ideas);
+        [$short, $long] = array_map(static fn (array $leg): Contract => Contract::fromKey($leg['contract']), $calendar->legs);
+
+        self::assertSame(Stance::Neutral, $calendar->stance);
+        self::assertSame([OptionRight::Call, OptionRight::Call], [$short->right, $long->right]);
+        self::assertSame(100.0, $short->strike, 'at the money');
+        self::assertSame($short->strike, $long->strike);
+        self::assertLessThan(0, $calendar->legs[0]['quantity']);
+        self::assertSame(-$calendar->legs[0]['quantity'], $calendar->legs[1]['quantity']);
+        self::assertEquals(CoachFixture::expiry($game, Coach::ENTRY_DTE), $short->expiry);
+        self::assertGreaterThanOrEqual(28, TradingCalendar::calendarDays($short->expiry, $long->expiry));
+        self::assertLessThan(0, $calendar->netPrice, 'a debit');
+        self::assertLessThanOrEqual(Coach::DEFINED_SIZE * 100_000, -$calendar->netPrice, 'the debit is the risk');
+        self::assertCount(4, $this->stance($ideas, Stance::Defensive)->legs, 'the condor stays');
+        self::assertStringContainsString('long vega', $ideas->reasons[0]);
+
+        self::assertNull($this->calendar($this->ideas(CoachFixture::game(ivRank: 0.5)), required: false), 'rich premium is sold, not bought');
+    }
+
+    public function testCalendarsLeanWithThePlan(): void
+    {
+        $bullish = Contract::fromKey($this->calendar($this->ideas(CoachFixture::game(direction: Direction::Bullish, ivRank: 0.1)))->legs[0]['contract']);
+        $bearish = Contract::fromKey($this->calendar($this->ideas(CoachFixture::game(direction: Direction::Bearish, ivRank: 0.1)))->legs[0]['contract']);
+
+        self::assertSame(OptionRight::Call, $bullish->right);
+        self::assertGreaterThan(100.0, $bullish->strike);
+        self::assertSame(OptionRight::Put, $bearish->right);
+        self::assertLessThan(100.0, $bearish->strike);
+        self::assertNull($this->calendar($this->ideas(CoachFixture::game(TradingGoal::Acquire, Direction::Bullish, ivRank: 0.1)), required: false), 'the goal is the stock');
+    }
+
+    public function testNoCalendarWhenEarningsFallBetweenItsExpiries(): void
+    {
+        $front = CoachFixture::expiry(CoachFixture::game(), Coach::ENTRY_DTE);
+        $earnings = TradingCalendar::addTradingDays($front, 5);
+        $game = CoachFixture::game(ivRank: 0.1, state: MarketFixture::state(earnings: new EarningsEvent($earnings, 0.05)));
+
+        $ideas = $this->ideas($game);
+
+        self::assertNull($this->calendar($ideas, required: false));
+        self::assertStringContainsString(\sprintf('No calendar: earnings on %s', $earnings->format('M j')), implode(' ', $ideas->reasons));
+    }
+
     public function testNoIdeasWhenBuyingPowerIsUsed(): void
     {
         $game = CoachFixture::game();
@@ -217,6 +267,22 @@ final class CoachTest extends TestCase
         self::assertStringStartsWith('New trade ideas', $ideas->title);
 
         return $ideas;
+    }
+
+    /** The suggestion whose legs sit in two expiries. */
+    private function calendar(Advice $advice, bool $required = true): ?Suggestion
+    {
+        foreach ($advice->suggestions as $suggestion) {
+            $expiries = array_unique(array_map(static fn (array $leg): string => Contract::fromKey($leg['contract'])->expiry->format('Y-m-d'), $suggestion->legs));
+            if (2 === \count($expiries)) {
+                return $suggestion;
+            }
+        }
+        if ($required) {
+            self::fail(\sprintf('No calendar in "%s": %s', $advice->title, implode(' / ', array_map(static fn (Suggestion $s): string => $s->text, $advice->suggestions))));
+        }
+
+        return null;
     }
 
     private function stance(Advice $advice, Stance $stance): Suggestion
