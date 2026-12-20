@@ -31,7 +31,7 @@ Keyboard shortcuts: N for next day, W for +1 week, E for next expiry, T to show 
 - Composer
 - The [Symfony CLI](https://symfony.com/download) (optional)
 
-The app has no database. The game is stored in the PHP session.
+The app has no database. The game is stored in the session, which lasts 30 days.
 
 ## Install and run
 
@@ -64,6 +64,10 @@ php bin/phpunit
 ```
 
 The tests of historical games use fake market data (`tests/Support/HistoryResponses.php`), so they need no network.
+
+## Deployment
+
+GitHub Actions runs the tests on every push and pull request. After the tests pass on `master`, the workflow deploys the app to a server with nginx and PHP-FPM, using [Deployer](https://deployer.org). [DEPLOYMENT.md](DEPLOYMENT.md) describes the server setup and the GitHub settings.
 
 ## Market data for historical games
 

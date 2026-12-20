@@ -1,6 +1,8 @@
 {
+    "name": "luklewluk/theta-master",
+    "description": "A browser game for options trading strategies",
     "type": "project",
-    "license": "proprietary",
+    "license": "MIT",
     "minimum-stability": "stable",
     "prefer-stable": true,
     "require": {
