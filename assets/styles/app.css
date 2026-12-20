@@ -231,12 +231,15 @@ input[type="range"] { accent-color: var(--ink); }
 .chain-facts dt { color: var(--ink-faint); }
 .chain-facts dd { font-weight: 600; }
 .chain-hint { color: var(--ink-faint); font-size: var(--step--1); margin: 0.5rem 0; }
-.chain-scroll { overflow-x: auto; max-height: 620px; overflow-y: auto; border-top: 1px solid var(--rule); }
+/* No scroll box: the page scrolls, the header sticks under the tape, and columns hide when the chain is too narrow. */
+.chain-scroll { overflow-x: clip; border-top: 1px solid var(--rule); }
+.chain-fit { color: var(--ink-faint); font-size: var(--step--1); margin: -0.25rem 0 0.5rem; }
 
 .chain-table, .positions-table { border-collapse: collapse; width: 100%; font-stretch: var(--narrow); font-size: var(--step--1); }
 .chain-table th, .chain-table td { padding: 0.22rem 0.5rem; text-align: right; white-space: nowrap; }
 .chain-table thead th { position: sticky; background: var(--sheet); color: var(--ink-faint); font-weight: 500; z-index: 2; }
-.chain-table thead th { top: 0; border-bottom: 1px solid var(--rule); }
+/* A collapsed border stays behind when the header sticks; the inset shadow moves with it. */
+.chain-table thead th { top: var(--tape-bottom, var(--tape-h)); box-shadow: inset 0 -1px var(--rule); }
 .chain-sides { display: flex; justify-content: space-between; font-weight: 700; padding: 0 0.5rem 0.25rem; }
 .chain-table tbody tr { border-bottom: 1px solid var(--rule-soft); }
 .chain-table tbody tr:hover td, .chain-table tbody tr:hover th { background: #d9e1ec; }
@@ -279,6 +282,7 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; user-select:
 .show-mid .c-mid, .show-gamma .c-gamma, .show-theta .c-theta, .show-vega .c-vega, .show-rho .c-rho, .show-psi .c-psi,
 .show-lambda .c-lambda, .show-vanna .c-vanna, .show-charm .c-charm, .show-vomma .c-vomma, .show-veta .c-veta,
 .show-speed .c-speed, .show-zomma .c-zomma, .show-color .c-color, .show-ultima .c-ultima { display: table-cell; }
+.hide-iv .c-iv, .hide-delta .c-delta { display: none; }
 
 /* Ticket */
 .ticket { display: grid; gap: 0.75rem; }

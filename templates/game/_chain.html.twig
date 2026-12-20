@@ -40,15 +40,16 @@
 
     <p class="chain-hint">Click a bid to sell, an ask to buy. Drag a leg to another strike, or hold Shift to move all legs. Shaded cells are in the money. A number next to a price is your open position.</p>
 
+    <p class="chain-fit" data-chain-target="fitNote" hidden></p>
     <div class="chain-sides" aria-hidden="true"><span>Calls</span><span>Puts</span></div>
     <div class="chain-scroll" data-chain-target="scroll">
         <table class="chain-table" data-chain-target="table" data-expiry="{{ selectedExpiry.date }}">
             <thead>
                 <tr>
                     {% for key, column in optional|reverse %}<th class="c-{{ key }}">{{ column[0] }}</th>{% endfor %}
-                    <th>Delta</th><th>IV</th><th>Bid</th><th>Ask</th>
+                    <th class="c-delta">Delta</th><th class="c-iv">IV</th><th>Bid</th><th>Ask</th>
                     <th class="strike-col">Strike</th>
-                    <th>Bid</th><th>Ask</th><th>IV</th><th>Delta</th>
+                    <th>Bid</th><th>Ask</th><th class="c-iv">IV</th><th class="c-delta">Delta</th>
                     {% for key, column in optional %}<th class="c-{{ key }}">{{ column[0] }}</th>{% endfor %}
                 </tr>
             </thead>
@@ -67,15 +68,15 @@
                         {% for key, column in optional|reverse %}
                             <td class="c-{{ key }} {{ call.intrinsic > 0 ? 'itm' }}">{{ key == 'mid' ? call.mid|num(2) : attribute(call.greeks, key)|num(column[1]) }}</td>
                         {% endfor %}
-                        <td class="{{ call.intrinsic > 0 ? 'itm' }}">{{ call.greeks.delta|num(2) }}</td>
-                        <td class="{{ call.intrinsic > 0 ? 'itm' }}">{{ call.iv|vol }}</td>
+                        <td class="c-delta {{ call.intrinsic > 0 ? 'itm' }}">{{ call.greeks.delta|num(2) }}</td>
+                        <td class="c-iv {{ call.intrinsic > 0 ? 'itm' }}">{{ call.iv|vol }}</td>
                         <td class="quote quote-bid {{ call.intrinsic > 0 ? 'itm' }}"><button type="button" data-action="chain#trade" data-contract="{{ call.contract.key }}" data-quantity="-1" aria-label="Sell {{ call.contract.label(game.ticker) }} at {{ call.bid|num }}">{{ call.bid|num }}</button></td>
                         <td class="quote quote-ask {{ call.intrinsic > 0 ? 'itm' }}"><button type="button" data-action="chain#trade" data-contract="{{ call.contract.key }}" data-quantity="1" aria-label="Buy {{ call.contract.label(game.ticker) }} at {{ call.ask|num }}">{{ call.ask|num }}</button>{% if callHeld %}<span class="held tone-{{ callHeld|tone }}">{{ callHeld|signed(0) }}</span>{% endif %}</td>
                         <th scope="row" class="strike-col">{{ row.strike|strike }}</th>
                         <td class="quote quote-bid {{ put.intrinsic > 0 ? 'itm' }}">{% if putHeld %}<span class="held tone-{{ putHeld|tone }}">{{ putHeld|signed(0) }}</span>{% endif %}<button type="button" data-action="chain#trade" data-contract="{{ put.contract.key }}" data-quantity="-1" aria-label="Sell {{ put.contract.label(game.ticker) }} at {{ put.bid|num }}">{{ put.bid|num }}</button></td>
                         <td class="quote quote-ask {{ put.intrinsic > 0 ? 'itm' }}"><button type="button" data-action="chain#trade" data-contract="{{ put.contract.key }}" data-quantity="1" aria-label="Buy {{ put.contract.label(game.ticker) }} at {{ put.ask|num }}">{{ put.ask|num }}</button></td>
-                        <td class="{{ put.intrinsic > 0 ? 'itm' }}">{{ put.iv|vol }}</td>
-                        <td class="{{ put.intrinsic > 0 ? 'itm' }}">{{ put.greeks.delta|num(2) }}</td>
+                        <td class="c-iv {{ put.intrinsic > 0 ? 'itm' }}">{{ put.iv|vol }}</td>
+                        <td class="c-delta {{ put.intrinsic > 0 ? 'itm' }}">{{ put.greeks.delta|num(2) }}</td>
                         {% for key, column in optional %}
                             <td class="c-{{ key }} {{ put.intrinsic > 0 ? 'itm' }}">{{ key == 'mid' ? put.mid|num(2) : attribute(put.greeks, key)|num(column[1]) }}</td>
                         {% endfor %}

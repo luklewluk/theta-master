@@ -48,6 +48,9 @@ final class GameFlowTest extends WebTestCase
         $html = (string) $this->client->getResponse()->getContent();
         self::assertLessThan(strpos($html, '<turbo-frame id="chain"'), strpos($html, 'class="sheet portfolio"'), 'the portfolio comes before the chain');
         self::assertSelectorExists('.chain-table [data-action="chain#trade"]');
+        self::assertSelectorCount(2, '.chain-table thead th.c-iv', 'IV and Delta can hide to fit a narrow chain');
+        self::assertSelectorCount(2, '.chain-table thead th.c-delta');
+        self::assertSelectorExists('.chain [data-chain-target="fitNote"][hidden]');
         $expiry = $crawler->filter('.expiry')->eq(3)->attr('href');
         parse_str(parse_url($expiry, \PHP_URL_QUERY), $query);
 

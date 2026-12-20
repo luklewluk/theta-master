@@ -4,6 +4,9 @@ import { contractKey, parseContract } from '../lib/format.js';
 const STORAGE_KEY = 'chain-columns';
 const SCROLL_EDGE = 40;
 const SCROLL_STEP = 12;
+/* Hidden first when the chain is too narrow. The other picked columns follow, from the end of the list, then IV and Delta. */
+const SQUEEZE_FIRST = ['vega', 'theta', 'gamma'];
+const BASE_COLUMNS = { iv: 'IV', delta: 'Delta' };
 
 /*
  * Column picker, clicks on bid/ask, and the order legs drawn as chips that can be
@@ -11,7 +14,7 @@ const SCROLL_STEP = 12;
  * the chain only shows them and sends `ticket:move`.
  */
 export default class extends Controller {
-    static targets = ['table', 'column', 'scroll'];
+    static targets = ['table', 'column', 'scroll', 'fitNote'];
     static values = { defaults: Array };
 
     connect() {
@@ -24,7 +27,10 @@ export default class extends Controller {
         this.columnTargets.forEach((box) => {
             box.checked = columns.includes(box.value);
         });
-        this.apply();
+        this.squeezed = new Set();
+        this.fit();
+        this.resizeObserver = new ResizeObserver(() => this.fit());
+        this.resizeObserver.observe(this.scrollTarget);
 
         this.legs = [];
         this.drag = null;
@@ -35,16 +41,47 @@ export default class extends Controller {
     }
 
     disconnect() {
+        this.resizeObserver.disconnect();
         this.endDrag();
     }
 
     toggle() {
-        this.apply();
         localStorage.setItem(STORAGE_KEY, JSON.stringify(this.columnTargets.filter((box) => box.checked).map((box) => box.value)));
+        this.fit();
     }
 
     apply() {
-        this.columnTargets.forEach((box) => this.tableTarget.classList.toggle(`show-${box.value}`, box.checked));
+        this.columnTargets.forEach((box) => this.tableTarget.classList.toggle(`show-${box.value}`, box.checked && !this.squeezed.has(box.value)));
+        Object.keys(BASE_COLUMNS).forEach((key) => this.tableTarget.classList.toggle(`hide-${key}`, this.squeezed.has(key)));
+
+        const labels = { ...BASE_COLUMNS };
+        this.columnTargets.forEach((box) => {
+            labels[box.value] = box.parentElement.textContent.trim();
+        });
+        this.fitNoteTarget.textContent = `Hidden to fit the width: ${[...this.squeezed].map((key) => labels[key]).join(', ')}.`;
+        this.fitNoteTarget.hidden = this.squeezed.size === 0;
+    }
+
+    /*
+     * The header sticks under the tape, which a box that scrolls sideways would prevent.
+     * So when the table is wider than the chain, columns hide until it fits. Bid, ask and strike always stay.
+     */
+    fit() {
+        const picked = this.columnTargets.filter((box) => box.checked).map((box) => box.value);
+        const order = [
+            ...SQUEEZE_FIRST.filter((key) => picked.includes(key)),
+            ...picked.filter((key) => !SQUEEZE_FIRST.includes(key)).reverse(),
+            ...Object.keys(BASE_COLUMNS),
+        ];
+        this.squeezed = new Set();
+        this.apply();
+        for (const key of order) {
+            if (this.tableTarget.scrollWidth <= this.scrollTarget.clientWidth) {
+                break;
+            }
+            this.squeezed.add(key);
+            this.apply();
+        }
     }
 
     trade(event) {
@@ -181,23 +218,29 @@ export default class extends Controller {
         this.renderChips(preview, offset === 0 ? [] : this.drag.group);
     }
 
-    /* Scrolls the chain while the pointer is near its top or bottom edge, faster closer to the edge. */
+    /*
+     * Scrolls the page while the pointer is near the top of the rows (below the sticky header) or the bottom
+     * of the window, faster closer to the edge, and only while more rows lie beyond that edge.
+     */
     autoScroll() {
         if (!this.drag) {
             return;
         }
-        const box = this.scrollTarget.getBoundingClientRect();
+        // A header cell, not the thead: only the cells stick, and the thead keeps its place in the table.
+        const top = this.tableTarget.tHead.querySelector('.strike-col').getBoundingClientRect().bottom;
+        const bottom = window.innerHeight;
+        const rows = this.tableTarget.tBodies[0].getBoundingClientRect();
         const speed = (distance) => Math.ceil(SCROLL_STEP * Math.min(1, (SCROLL_EDGE - distance) / SCROLL_EDGE));
         let step = 0;
-        if (this.drag.y < box.top + SCROLL_EDGE) {
-            step = -speed(this.drag.y - box.top);
-        } else if (this.drag.y > box.bottom - SCROLL_EDGE) {
-            step = speed(box.bottom - this.drag.y);
+        if (this.drag.y < top + SCROLL_EDGE && rows.top < top) {
+            step = -speed(this.drag.y - top);
+        } else if (this.drag.y > bottom - SCROLL_EDGE && rows.bottom > bottom) {
+            step = speed(bottom - this.drag.y);
         }
         if (step !== 0) {
-            const before = this.scrollTarget.scrollTop;
-            this.scrollTarget.scrollTop += step;
-            if (this.scrollTarget.scrollTop !== before) {
+            const before = window.scrollY;
+            window.scrollBy(0, step);
+            if (window.scrollY !== before) {
                 this.updateOffset();
             }
         }
