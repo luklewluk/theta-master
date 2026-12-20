@@ -1,0 +1,107 @@
+# Theta Master
+
+Theta Master is a browser game to practise options trading strategies. One round is one trading day. You trade American options on a made-up stock, or on a replay of a real stock whose name stays hidden until the game ends. A coach reviews each trade and suggests what to do next.
+
+![The option chain with an iron condor loaded in the order ticket](docs/screenshot.png)
+
+## Features
+
+- **Two kinds of market.** The simulated market has volatility regimes, jumps and earnings reports. The historical market replays one of 42 large US stocks and funds, from about 2008 to today, with real daily prices on a shifted calendar. "End game" shows which stock it was.
+- **American options with every greek**, from delta to ultima. Prices follow a volatility smile with skew, and a term structure in contango or backwardation.
+- **Option chain** with weekly and monthly expiries. Click a bid to sell or an ask to buy. Drag a leg to another strike. Pick the greek columns you want.
+- **Order ticket** for orders with several legs, typed in or built from 38 strategies (spreads, straddles, strangles, iron condors, butterflies, calendars, collars...). It shows the net price, margin, maximum profit and loss, breakevens, probability of profit and a payoff chart.
+- **Risk-based margin**, early assignment, exercise at expiry, a margin call when the requirement is above net liquidation, and liquidation if the call is not met.
+- **Coach.** Each trade and the whole portfolio get a green, yellow or red flag. Suggestions come in aggressive, neutral and defensive versions, and each one loads into the order ticket. The rules follow common habits for selling premium: open at about 45 days, take profit at 50%, manage at 21 days, roll for a credit and never for a debit, and keep buying power usage in line with implied volatility. You set the goal (income, balanced or getting the stock cheaper), the target delta and the direction (neutral, bullish or bearish).
+- **Charts** for price and volatility, the term structure, portfolio risk across prices and dates, and the account.
+- **Game settings:** starting cash, commissions, game length, stock price, volatility, interest rate, dividend yield, bid/ask spread, earnings, interest on cash and a seed to replay the same market.
+
+## How to play
+
+1. Open the app and start a new game. The defaults give a simulated stock and $100,000.
+2. Click a bid in the option chain to sell, or an ask to buy. The leg goes to the order ticket on the right. Check the price and the risk, then press "Send order".
+3. Move time forward with "Next day", "+1 week" or "To next expiry". Each day the market moves, options decay, and expiring options are exercised or assigned.
+4. Read the coach above the portfolio. A yellow or red flag comes with suggestions that you can load into the ticket.
+5. "End game" finishes the game. In a historical game it shows the real stock and dates.
+
+Keyboard shortcuts: N for next day, W for +1 week, E for next expiry, T to show or hide the order ticket.
+
+## Requirements
+
+- PHP 8.4 or later
+- Composer
+- The [Symfony CLI](https://symfony.com/download) (optional)
+
+The app has no database. The game is stored in the PHP session.
+
+## Install and run
+
+```bash
+git clone https://github.com/luklewluk/theta-master.git
+cd theta-master
+composer install
+```
+
+`composer install` also downloads the JavaScript packages (`importmap:install`).
+
+Start a web server with the Symfony CLI:
+
+```bash
+symfony serve -d
+```
+
+Or with the PHP built-in server:
+
+```bash
+php -S 127.0.0.1:8000 -t public
+```
+
+Then open the URL that the command prints, for example http://127.0.0.1:8000.
+
+## Tests
+
+```bash
+php bin/phpunit
+```
+
+The tests of historical games use fake market data (`tests/Support/HistoryResponses.php`), so they need no network.
+
+## Market data for historical games
+
+- Daily prices come from the Yahoo Finance chart endpoint. This endpoint is not an official API and can change.
+- The volatility surface comes from Cboe index history: VIX9D, VIX, VIX3M, VIX6M and VIX1Y for the term structure, SKEW for the skew and VVIX for the smile. The levels are scaled to the stock with its own historical volatility.
+- Downloaded data is cached for 7 days.
+
+Limits:
+
+- Implied volatility does not rise before earnings or drop after them in historical games.
+- The game calendar has no market holidays.
+- Long-dated implied volatility can be high for stocks with large jumps.
+
+## How it works
+
+- American option prices use the Bjerksund-Stensland (2002) approximation. The greeks come from finite differences.
+- The smile is an SSVI surface: the skew and the curvature come from the market state.
+- The simulated market is a Heston model with jumps and volatility regimes.
+- Historical games fit the term structure to the Cboe indexes on each day.
+
+## Project layout
+
+| Path | Contents |
+|---|---|
+| `src/Pricing` | Option pricing and greeks |
+| `src/Market` | Market simulation, volatility surface, quotes and calendar |
+| `src/Trading` | Contracts, orders, portfolio, margin, settlement and strategies |
+| `src/Game` | Game state, settings, engine and dashboard data |
+| `src/Coach` | Trade grouping, flags and suggestions |
+| `src/History` | Historical data download, cache and scenarios |
+| `src/Controller` | Pages and the JSON API used by the order ticket |
+| `assets/controllers` | Stimulus controllers for the chain, ticket, charts and panels |
+| `templates/game` | Twig templates of the dashboard |
+
+## Disclaimer
+
+Theta Master is an educational game. It is not investment advice. Prices, models and market data can be wrong.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
