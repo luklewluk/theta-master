@@ -79,29 +79,67 @@ final class TradeGrouper
      */
     public static function maxLoss(array $legs, float $openCash): ?float
     {
-        $netCalls = 0;
-        $prices = [0.0];
+        if (self::netCalls($legs) < 0) {
+            return null;
+        }
+
+        return -min(0.0, ...self::payoffs($legs, $openCash));
+    }
+
+    /**
+     * Best profit at expiry of options of one expiry, or null when it is unbounded (more long calls than short calls).
+     *
+     * @param list<array{Contract, int}> $legs contracts and signed quantities
+     */
+    public static function maxProfit(array $legs, float $openCash): ?float
+    {
+        if (self::netCalls($legs) > 0) {
+            return null;
+        }
+
+        return max(self::payoffs($legs, $openCash));
+    }
+
+    /**
+     * @param list<array{Contract, int}> $legs
+     */
+    private static function netCalls(array $legs): int
+    {
+        $net = 0;
         foreach ($legs as [$contract, $quantity]) {
-            $prices[] = $contract->strike;
             if (OptionRight::Call === $contract->right) {
-                $netCalls += $quantity;
+                $net += $quantity;
             }
         }
-        if ($netCalls < 0) {
-            return null;
+
+        return $net;
+    }
+
+    /**
+     * Payoffs at expiry at zero, at each strike and at twice the top strike: the payoff is linear between them.
+     *
+     * @param list<array{Contract, int}> $legs
+     *
+     * @return non-empty-list<float>
+     */
+    private static function payoffs(array $legs, float $openCash): array
+    {
+        $prices = [0.0];
+        foreach ($legs as [$contract]) {
+            $prices[] = $contract->strike;
         }
         $prices[] = 2 * max($prices);
 
-        $worst = 0.0;
+        $payoffs = [];
         foreach ($prices as $price) {
             $payoff = $openCash;
             foreach ($legs as [$contract, $quantity]) {
                 $payoff += $quantity * $contract->multiplier() * $contract->intrinsic($price);
             }
-            $worst = min($worst, $payoff);
+            $payoffs[] = $payoff;
         }
 
-        return -$worst;
+        return $payoffs;
     }
 
     /**
@@ -122,12 +160,12 @@ final class TradeGrouper
         $undefined = self::uncovered($options, OptionRight::Call, max(0, intdiv($shareQuantity, Contract::MULTIPLIER)))
             || self::uncovered($options, OptionRight::Put, max(0, intdiv(-$shareQuantity, Contract::MULTIPLIER)));
 
+        $legs = array_map(static fn (PositionView $view): array => [$view->position->contract, $view->position->quantity], $options);
         $maxLoss = null;
         if (!$undefined && null === $shares && [] !== $options) {
-            $maxLoss = $timeSpread
-                ? max(0.0, -$openCash)
-                : self::maxLoss(array_map(static fn (PositionView $view): array => [$view->position->contract, $view->position->quantity], $options), $openCash);
+            $maxLoss = $timeSpread ? max(0.0, -$openCash) : self::maxLoss($legs, $openCash);
         }
+        $maxProfit = null === $shares && [] !== $options && !$timeSpread ? self::maxProfit($legs, $openCash) : null;
 
         return new Trade(
             self::label($options, $shareQuantity, $timeSpread, $openCash),
@@ -140,6 +178,7 @@ final class TradeGrouper
             $maxLoss,
             $undefined,
             $timeSpread,
+            $maxProfit,
         );
     }
 
@@ -176,9 +215,12 @@ final class TradeGrouper
         }
 
         $strikes = [];
+        $counts = [];
         foreach ($options as $view) {
             $contract = $view->position->contract;
-            $strikes[$contract->right->value.($view->position->quantity < 0 ? 'S' : 'L')][] = $contract->strike;
+            $kind = $contract->right->value.($view->position->quantity < 0 ? 'S' : 'L');
+            $strikes[$kind][] = $contract->strike;
+            $counts[$kind] = ($counts[$kind] ?? 0) + abs($view->position->quantity);
         }
         $has = static fn (string ...$kinds): bool => \count($kinds) === \count($strikes) && [] === array_diff($kinds, array_keys($strikes));
         $one = static fn (string $kind): bool => 1 === \count($strikes[$kind] ?? []);
@@ -203,12 +245,21 @@ final class TradeGrouper
             $has('CL') => 'Long call',
             $has('PS', 'CS') => $strikes['PS'] === $strikes['CS'] ? 'Short straddle' : 'Short strangle',
             $has('PL', 'CL') => $strikes['PL'] === $strikes['CL'] ? 'Long straddle' : 'Long strangle',
-            $has('PS', 'PL') && $one('PS') && $one('PL') => $openCash > 0 ? 'Put credit spread' : 'Put debit spread',
-            $has('CS', 'CL') && $one('CS') && $one('CL') => $openCash > 0 ? 'Call credit spread' : 'Call debit spread',
+            $has('PS', 'PL') && $one('PS') && $one('PL') => self::vertical('Put', $counts['PS'], $counts['PL'], $openCash),
+            $has('CS', 'CL') && $one('CS') && $one('CL') => self::vertical('Call', $counts['CS'], $counts['CL'], $openCash),
             $has('PS', 'PL', 'CS', 'CL') && $one('PS') && $one('CS') => $strikes['PS'] === $strikes['CS'] ? 'Iron butterfly' : 'Iron condor',
             $has('PS', 'CS', 'CL') => 'Jade lizard',
             $has('CS', 'PS', 'PL') => 'Reverse jade lizard',
             default => 'Custom',
+        };
+    }
+
+    private static function vertical(string $right, int $shorts, int $longs, float $openCash): string
+    {
+        return match (true) {
+            $shorts > $longs => $right.' ratio spread',
+            $shorts < $longs => $right.' backspread',
+            default => $right.($openCash > 0 ? ' credit spread' : ' debit spread'),
         };
     }
 }

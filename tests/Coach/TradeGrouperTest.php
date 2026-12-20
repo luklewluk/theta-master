@@ -68,6 +68,33 @@ final class TradeGrouperTest extends TestCase
         self::assertTrue($trade->undefinedRisk);
     }
 
+    public function testAOneByTwoPutSpreadIsARatioSpread(): void
+    {
+        $game = CoachFixture::game();
+        CoachFixture::open($game, CoachFixture::option($game, OptionRight::Put, 95, 45), 1, 2.00);
+        CoachFixture::open($game, CoachFixture::option($game, OptionRight::Put, 90, 45), -2, 1.20);
+
+        [$trade] = TradeGrouper::group(CoachFixture::views($game), $game->snapshot());
+
+        self::assertSame('Put ratio spread', $trade->label);
+        self::assertTrue($trade->undefinedRisk);
+        self::assertEqualsWithDelta(40.0, $trade->openCash, 1e-6);
+        self::assertEqualsWithDelta(500 + 40, $trade->maxProfit, 1e-6, 'the width plus the credit, at the short strike');
+    }
+
+    public function testMoreLongPutsThanShortsIsABackspread(): void
+    {
+        $game = CoachFixture::game();
+        CoachFixture::open($game, CoachFixture::option($game, OptionRight::Put, 95, 45), -1, 2.00);
+        CoachFixture::open($game, CoachFixture::option($game, OptionRight::Put, 90, 45), 2, 1.20);
+
+        [$trade] = TradeGrouper::group(CoachFixture::views($game), $game->snapshot());
+
+        self::assertSame('Put backspread', $trade->label);
+        self::assertFalse($trade->undefinedRisk);
+        self::assertEqualsWithDelta(500 + 40, $trade->maxLoss, 1e-6);
+    }
+
     public function testAnIronCondorRisksTheWidthMinusTheCredit(): void
     {
         $game = CoachFixture::game();

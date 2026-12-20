@@ -217,7 +217,7 @@ final class Coach
 
         $metrics = [];
         if ([] !== $trade->options) {
-            $metrics['P&L'] = \sprintf('%s (%s of the %s)', self::money($trade->pnl(), true), self::pct($trade->profitPct() ?? 0.0, true), $trade->isCredit() ? 'credit' : 'debit');
+            $metrics['P&L'] = \sprintf('%s (%s of the %s)', self::money($trade->pnl(), true), self::pct($trade->profitPct() ?? 0.0, true), $trade->profitBase());
             $metrics['DTE'] = (string) $trade->dte;
             $shorts = $trade->shorts();
             if ([] !== $shorts) {
@@ -241,15 +241,17 @@ final class Coach
         $profit = $trade->profitPct() ?? 0.0;
         $itm = array_values(array_filter($trade->shorts(), static fn (PositionView $view): bool => $view->quote->intrinsic > 0));
         $tested = $this->tested($trade);
-        $profitTarget = \in_array($trade->label, ['Short straddle', 'Iron butterfly'], true) ? self::SHORT_PROFIT_TARGET : self::PROFIT_TARGET;
+        // These make their max profit only with the stock pinned at the short strike.
+        $profitTarget = \in_array($trade->label, ['Short straddle', 'Iron butterfly', 'Put ratio spread', 'Call ratio spread'], true) ? self::SHORT_PROFIT_TARGET : self::PROFIT_TARGET;
 
         if ([] !== $itm && $dte <= self::EXPIRY_DTE) {
             $puts = [] === array_filter($itm, static fn (PositionView $view): bool => OptionRight::Call === $view->position->contract->right);
             $calls = [] === array_filter($itm, static fn (PositionView $view): bool => OptionRight::Put === $view->position->contract->right);
             $strike = Contract::formatStrike($itm[0]->position->contract->strike);
             if (TradingGoal::Acquire === $this->game->goal && $puts) {
-                $findings[] = [Flag::Yellow, \sprintf('Assignment is likely: you would buy %d shares at $%s, as planned.', $this->contracts($itm) * Contract::MULTIPLIER, $strike), array_filter([
-                    $this->roll(Stance::Aggressive, $trade, $itm, 1, 0, 'Keep collecting premium: roll out to %s, same strike'),
+                $longs = array_filter($trade->longs(OptionRight::Put), static fn (PositionView $view): bool => $view->quote->intrinsic > 0);
+                $findings[] = [Flag::Yellow, \sprintf('Assignment is likely: you would buy %d shares at $%s, as planned.', ($this->contracts($itm) - $this->contracts($longs)) * Contract::MULTIPLIER, $strike), array_filter([
+                    $this->roll(Stance::Aggressive, $trade, [] === $trade->longs() ? $itm : $trade->options, 1, 0, 'Keep collecting premium: roll out to %s, same strike'),
                     new Suggestion(Stance::Neutral, 'Let it be assigned and own the shares'),
                     $this->close(Stance::Defensive, $trade),
                 ])];
@@ -274,8 +276,8 @@ final class Coach
             ])];
         }
 
-        if ($trade->undefinedRisk && $trade->pnl() <= -self::LOSS_MULTIPLE * $trade->openCash) {
-            $findings[] = [Flag::Red, \sprintf('The loss is %s the credit received.', self::multiple(-$trade->pnl() / $trade->openCash)), array_filter([
+        if ($trade->undefinedRisk && $trade->pnl() <= -self::LOSS_MULTIPLE * $trade->maxGain()) {
+            $findings[] = [Flag::Red, \sprintf('The loss is %s the %s.', self::multiple(-$trade->pnl() / $trade->maxGain()), 'credit' === $trade->profitBase() ? 'credit received' : $trade->profitBase()), array_filter([
                 $this->roll(Stance::Aggressive, $trade, $trade->options, $this->shiftTo($trade->expiry, $this->entryExpiry), 0, 'Roll out to %s (about 45 DTE) for more time'),
                 [] === $tested ? null : $this->close(Stance::Neutral, $trade, $tested[0]->position->contract->right, 'Close the tested side'),
                 $this->close(Stance::Defensive, $trade),
@@ -451,6 +453,10 @@ final class Coach
             $suggestions[] = null === $lizard
                 ? $this->idea(Stance::Defensive, \sprintf('Cash-secured put at %.2fΔ, half size', $delta), [$put], false, 0.5, cashSecured: true)
                 : $this->idea(Stance::Defensive, \sprintf('Jade lizard: cash-secured put at %.2fΔ, call spread above for no upside risk', $delta), $lizard, false, cashSecured: true);
+            $ratio = $rich && !$bullish ? $this->ratio($delta) : null;
+            if (null !== $ratio) {
+                $suggestions[] = $this->idea(Stance::Neutral, \sprintf('Put ratio spread: buy 1 put at %.2fΔ, sell 2 at $%s, for a credit', $delta, Contract::formatStrike($ratio[0]->contract->strike)), $ratio, false, cashSecured: true);
+            }
         } else {
             $name = OptionRight::Put === $side ? 'put' : 'call';
             if ($rich) {
@@ -587,6 +593,28 @@ final class Coach
         }
 
         return $covered;
+    }
+
+    /**
+     * Buys one put at the delta and sells two below it, as far below as the order still opens for a credit.
+     * A rally then loses nothing, and in a crash the extra short put buys the shares.
+     *
+     * @return list<OrderLeg>|null the short leg first, null when even the next strike down is a debit
+     */
+    private function ratio(float $delta): ?array
+    {
+        $long = new OrderLeg(Contract::option(OptionRight::Put, StrikeFinder::byDelta($this->market, OptionRight::Put, $this->entryExpiry, $delta), $this->entryExpiry), 1);
+        $below = array_filter($this->market->strikes($this->entryExpiry), static fn (float $strike): bool => $strike < $long->contract->strike);
+        $ratio = null;
+        foreach (array_reverse($below) as $strike) {
+            $legs = [new OrderLeg(Contract::option(OptionRight::Put, $strike, $this->entryExpiry), -2), $long];
+            if (Suggestion::price($legs, $this->market) <= 0) {
+                break;
+            }
+            $ratio = $legs;
+        }
+
+        return $ratio;
     }
 
     private function short(OptionRight $right, float $delta): OrderLeg
@@ -743,13 +771,17 @@ final class Coach
     private function wings(Trade $trade): ?array
     {
         $legs = [];
-        foreach ($trade->shorts() as $view) {
-            $contract = $view->position->contract;
-            if ([] !== $trade->longs($contract->right)) {
+        foreach (OptionRight::cases() as $right) {
+            $shorts = $trade->shorts($right);
+            $net = $this->contracts($trade->longs($right)) - $this->contracts($shorts);
+            if ($net >= 0) {
                 continue;
             }
-            $offset = (OptionRight::Put === $contract->right ? -1 : 1) * self::WING * $this->market->spot();
-            $legs[] = new OrderLeg(Contract::option($contract->right, StrikeFinder::nearest($this->market, $contract->expiry, $contract->strike + $offset), $contract->expiry), -$view->position->quantity);
+            $put = OptionRight::Put === $right;
+            $strikes = array_map(static fn (PositionView $view): float => $view->position->contract->strike, $shorts);
+            $outer = $put ? min($strikes) : max($strikes);
+            $expiry = $shorts[0]->position->contract->expiry;
+            $legs[] = new OrderLeg(Contract::option($right, StrikeFinder::nearest($this->market, $expiry, $outer + ($put ? -1 : 1) * self::WING * $this->market->spot()), $expiry), -$net);
         }
 
         return [] === $legs ? null : $legs;

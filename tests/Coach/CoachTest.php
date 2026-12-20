@@ -206,6 +206,68 @@ final class CoachTest extends TestCase
         self::assertCount(4, $ideas->suggestions, 'the other ideas stay');
     }
 
+    public function testBuyingTheStockCheaperAlsoOffersAPutRatioSpread(): void
+    {
+        foreach ([Direction::Bearish, Direction::Neutral] as $direction) {
+            $ideas = $this->ideas(CoachFixture::game(TradingGoal::Acquire, $direction));
+            $ratio = $this->ratio($ideas);
+            self::assertNotNull($ratio, $direction->value.': '.implode(' / ', array_map(static fn (Suggestion $s): string => $s->text, $ideas->suggestions)));
+            [[$short, $shorts], [$long, $longs]] = $this->legs($ratio);
+
+            self::assertSame(Stance::Neutral, $ratio->stance);
+            self::assertSame(-2 * $longs, $shorts);
+            self::assertLessThan($long->strike, $short->strike);
+            self::assertGreaterThan(0.0, $ratio->netPrice, 'it opens for a credit, so a rally loses nothing');
+        }
+
+        self::assertNull($this->ratio($this->ideas(CoachFixture::game(TradingGoal::Acquire, Direction::Bullish))));
+    }
+
+    public function testARatioSpreadTakesProfitOnItsMaxProfit(): void
+    {
+        $game = CoachFixture::game();
+        $close = $this->closeCash($game);
+        // Credit = P&L − close cash, so the P&L sits above half the credit but below a quarter of the max profit (width + credit).
+        $this->openRatio($game, (-$close + (500 - $close) / 3) / 2);
+        $trade = $this->review($game)->items[1];
+        self::assertStringNotContainsString('take it', implode(' ', $trade->reasons));
+        self::assertStringContainsString('of the max profit)', $trade->metrics['P&L']);
+
+        $game = CoachFixture::game();
+        $this->openRatio($game, (500 - $close) / 3 + 20);
+        self::assertStringContainsString('take it', implode(' ', $this->review($game)->items[1]->reasons));
+    }
+
+    public function testAnAssignedRatioSpreadBuysTheNetShares(): void
+    {
+        $game = CoachFixture::game(TradingGoal::Acquire);
+        $long = CoachFixture::option($game, OptionRight::Put, 110, 4);
+        CoachFixture::open($game, $long, 1, 10.00);
+        CoachFixture::open($game, CoachFixture::option($game, OptionRight::Put, 105, 4), -2, 5.50);
+
+        $trade = $this->review($game)->items[1];
+
+        self::assertStringContainsString('you would buy 100 shares at $105, as planned', $trade->reasons[0]);
+        self::assertContains($long->key(), array_column($this->stance($trade, Stance::Aggressive)->legs, 'contract'), 'the roll keeps the long put');
+    }
+
+    public function testARatioSpreadBuysOneWingBeforeEarnings(): void
+    {
+        $earnings = TradingCalendar::addTradingDays(TradingCalendar::date('2027-01-04'), 10);
+        $game = CoachFixture::game(state: MarketFixture::state(earnings: new EarningsEvent($earnings, 0.05)));
+        $this->openRatio($game, 0.0);
+
+        $wings = null;
+        foreach ($this->review($game)->items[1]->suggestions as $suggestion) {
+            $wings = str_starts_with($suggestion->text, 'Buy wings') ? $suggestion : $wings;
+        }
+
+        self::assertNotNull($wings);
+        self::assertCount(1, $wings->legs);
+        self::assertSame(1, $wings->legs[0]['quantity']);
+        self::assertLessThan(90.0, Contract::fromKey($wings->legs[0]['contract'])->strike);
+    }
+
     public function testTheGoalDeltaFollowsTheDirection(): void
     {
         $game = CoachFixture::game(TradingGoal::Acquire, Direction::Bearish);
@@ -334,6 +396,35 @@ final class CoachTest extends TestCase
         }
 
         return $cash;
+    }
+
+    private function ratio(Advice $ideas): ?Suggestion
+    {
+        foreach ($ideas->suggestions as $suggestion) {
+            if (str_contains($suggestion->text, 'put ratio spread')) {
+                return $suggestion;
+            }
+        }
+
+        return null;
+    }
+
+    /** Cash to close a long 95 put and two short 90 puts at today's prices. */
+    private function closeCash(Game $game): float
+    {
+        $market = $game->snapshot();
+
+        return ($market->quote(CoachFixture::option($game, OptionRight::Put, 95, 45))->fillPrice(-1) - 2 * $market->quote(CoachFixture::option($game, OptionRight::Put, 90, 45))->fillPrice(2)) * Contract::MULTIPLIER;
+    }
+
+    /** Opens a 1×2 put ratio spread, 95/90, at prices that give the P&L. */
+    private function openRatio(Game $game, float $pnl): void
+    {
+        $long = CoachFixture::option($game, OptionRight::Put, 95, 45);
+        $bid = $game->snapshot()->quote($long)->fillPrice(-1);
+        $credit = $pnl - $this->closeCash($game);
+        CoachFixture::open($game, $long, 1, $bid);
+        CoachFixture::open($game, CoachFixture::option($game, OptionRight::Put, 90, 45), -2, ($credit / Contract::MULTIPLIER + $bid) / 2);
     }
 
     /** The suggestion whose legs sit in two expiries. */

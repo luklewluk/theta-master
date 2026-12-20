@@ -28,6 +28,8 @@ final readonly class Trade
         public ?float $maxLoss,
         public bool $undefinedRisk,
         public bool $timeSpread,
+        /** Best profit at expiry, null when it is unbounded or unknown (a time spread, or shares). */
+        public ?float $maxProfit = null,
     ) {
     }
 
@@ -41,10 +43,30 @@ final readonly class Trade
         return $this->openCash + $this->closeCash;
     }
 
-    /** P&L as a fraction of the credit received, or of the debit paid. */
+    /** What a credit trade can make: the credit, or more for a ratio spread, whose best case is the stock at its short strike. */
+    public function maxGain(): float
+    {
+        return max($this->openCash, $this->maxProfit ?? 0.0);
+    }
+
+    /** P&L as a fraction of the debit paid, or of what a credit trade can make. */
     public function profitPct(): ?float
     {
-        return abs($this->openCash) > 0.005 ? $this->pnl() / abs($this->openCash) : null;
+        if (abs($this->openCash) <= 0.005) {
+            return null;
+        }
+
+        return $this->pnl() / ($this->isCredit() ? $this->maxGain() : -$this->openCash);
+    }
+
+    /** What profitPct() is a fraction of: 'debit', 'credit' or 'max profit'. */
+    public function profitBase(): string
+    {
+        return match (true) {
+            !$this->isCredit() => 'debit',
+            $this->maxGain() > $this->openCash + 0.005 => 'max profit',
+            default => 'credit',
+        };
     }
 
     /**
