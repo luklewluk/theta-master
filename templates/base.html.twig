@@ -4,6 +4,19 @@
         <meta charset="UTF-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <title>{% block title %}Theta Master{% endblock %}</title>
+        {% set description = 'A browser game to practise options trading strategies. Trade American options on a simulated or a real historical market, one trading day per round, with a coach that reviews every trade.' %}
+        <meta name="description" content="{{ description }}">
+        {# Link previews in chat apps and social networks; they need absolute URLs. #}
+        <meta property="og:type" content="website">
+        <meta property="og:site_name" content="Theta Master">
+        <meta property="og:title" content="Theta Master">
+        <meta property="og:description" content="{{ description }}">
+        <meta property="og:url" content="{{ url('app_dashboard') }}">
+        <meta property="og:image" content="{{ absolute_url(asset('images/social-card.png')) }}">
+        <meta property="og:image:width" content="1200">
+        <meta property="og:image:height" content="630">
+        <meta property="og:image:alt" content="The Theta Master logo: the letter theta with a time-decay curve">
+        <meta name="twitter:card" content="summary_large_image">
         <link rel="icon" href="{{ asset('images/logo.svg') }}" type="image/svg+xml">
         <link rel="apple-touch-icon" href="{{ asset('images/apple-touch-icon.png') }}">
         <link rel="preconnect" href="https://fonts.googleapis.com">

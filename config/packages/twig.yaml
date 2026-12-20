@@ -1,6 +1,8 @@
 # yaml-language-server: $schema=../schema.json
 twig:
     file_name_pattern: '*.twig'
+    globals:
+        repository_url: 'https://github.com/luklewluk/theta-master'
 
 when@test:
     twig:

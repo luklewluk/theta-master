@@ -34,6 +34,19 @@ final class GameFlowTest extends WebTestCase
         $this->client->followRedirect();
         self::assertPageTitleSame('New game | Theta Master');
         self::assertSelectorTextSame('h1', 'Theta Master');
+        self::assertSelectorExists('footer a[href="https://github.com/luklewluk/theta-master"]');
+    }
+
+    public function testALinkToTheGameShowsAPreview(): void
+    {
+        $crawler = $this->client->request('GET', '/new');
+
+        $meta = static fn (string $property): ?string => $crawler->filter(sprintf('meta[property="%1$s"], meta[name="%1$s"]', $property))->attr('content');
+        self::assertSame('Theta Master', $meta('og:title'));
+        self::assertNotEmpty($meta('og:description'));
+        self::assertSame($meta('og:description'), $meta('description'));
+        self::assertStringStartsWith('http://localhost/assets/images/social-card-', $meta('og:image'), 'chat apps need an absolute image URL');
+        self::assertSame('summary_large_image', $meta('twitter:card'));
     }
 
     public function testPlaysAGame(): void
@@ -53,6 +66,7 @@ final class GameFlowTest extends WebTestCase
         self::assertSelectorExists('.chain [data-chain-target="fitNote"][hidden]');
         self::assertSelectorExists('details.charts:not([open]) #chart-price', 'the charts start collapsed: the price chart zooms on the wheel');
         self::assertSelectorTextContains('details.charts > summary', 'Charts');
+        self::assertSelectorExists('.desk-main footer a[href="https://github.com/luklewluk/theta-master"]', 'the link stays clear of the order ticket panel');
         self::assertStringStartsWith('/assets/images/logo-', $crawler->filter('link[rel="icon"][type="image/svg+xml"]')->attr('href'));
         $expiry = $crawler->filter('.expiry')->eq(3)->attr('href');
         parse_str(parse_url($expiry, \PHP_URL_QUERY), $query);

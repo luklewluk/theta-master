@@ -4,6 +4,8 @@
 
 Theta Master is a browser game to practise options trading strategies. One round is one trading day. You trade American options on a made-up stock, or on a replay of a real stock whose name stays hidden until the game ends. A coach reviews each trade and suggests what to do next.
 
+Play it at **https://thetamaster.coderoll.cc**. The game needs no account.
+
 ![The option chain with an iron condor loaded in the order ticket](docs/screenshot.png)
 
 ## Features
