@@ -4,6 +4,8 @@ import { contractKey, parseContract } from '../lib/format.js';
 const STORAGE_KEY = 'chain-columns';
 const SCROLL_EDGE = 40;
 const SCROLL_STEP = 12;
+/* The chain then scrolls sideways in its own box, which also scrolls down: see app.css. */
+const PHONE = '(max-width: 640px)';
 /* Hidden first when the chain is too narrow. The other picked columns follow, from the end of the list, then IV and Delta. */
 const SQUEEZE_FIRST = ['vega', 'theta', 'gamma'];
 const BASE_COLUMNS = { iv: 'IV', delta: 'Delta' };
@@ -31,6 +33,7 @@ export default class extends Controller {
         this.fit();
         this.resizeObserver = new ResizeObserver(() => this.fit());
         this.resizeObserver.observe(this.scrollTarget);
+        this.centerStrikes();
 
         this.legs = [];
         this.drag = null;
@@ -75,6 +78,9 @@ export default class extends Controller {
         ];
         this.squeezed = new Set();
         this.apply();
+        if (window.matchMedia(PHONE).matches) {
+            return;
+        }
         for (const key of order) {
             if (this.tableTarget.scrollWidth <= this.scrollTarget.clientWidth) {
                 break;
@@ -82,6 +88,18 @@ export default class extends Controller {
             this.squeezed.add(key);
             this.apply();
         }
+    }
+
+    /* On a phone the box opens on the strikes, with the bid and ask of both sides, rather than on the far call columns. */
+    centerStrikes() {
+        if (!window.matchMedia(PHONE).matches) {
+            return;
+        }
+        const box = this.scrollTarget;
+        const strike = this.tableTarget.tHead.querySelector('.strike-col');
+        // The strike cell sticks to an edge, so its own box is not where it sits in the table: the cell before it is.
+        const left = strike.previousElementSibling.getBoundingClientRect().right - box.getBoundingClientRect().left + box.scrollLeft;
+        box.scrollLeft = left + strike.offsetWidth / 2 - box.clientWidth / 2;
     }
 
     trade(event) {
@@ -222,8 +240,8 @@ export default class extends Controller {
     }
 
     /*
-     * Scrolls the page while the pointer is near the top of the rows (below the sticky header) or the bottom
-     * of the window, faster closer to the edge, and only while more rows lie beyond that edge.
+     * Scrolls the page, or the chain's own box on a phone, while the pointer is near the top of the rows (below the
+     * sticky header) or the bottom of the window or box, faster closer to the edge, and only while more rows lie beyond.
      */
     autoScroll() {
         if (!this.drag) {
@@ -231,7 +249,10 @@ export default class extends Controller {
         }
         // A header cell, not the thead: only the cells stick, and the thead keeps its place in the table.
         const top = this.tableTarget.tHead.querySelector('.strike-col').getBoundingClientRect().bottom;
-        const bottom = window.innerHeight;
+        const box = this.scrollTarget;
+        const inBox = getComputedStyle(box).overflowY === 'auto' && box.scrollHeight > box.clientHeight;
+        const scroller = inBox ? box : document.scrollingElement;
+        const bottom = inBox ? Math.min(window.innerHeight, box.getBoundingClientRect().bottom) : window.innerHeight;
         const rows = this.tableTarget.tBodies[0].getBoundingClientRect();
         const speed = (distance) => Math.ceil(SCROLL_STEP * Math.min(1, (SCROLL_EDGE - distance) / SCROLL_EDGE));
         let step = 0;
@@ -241,9 +262,9 @@ export default class extends Controller {
             step = speed(bottom - this.drag.y);
         }
         if (step !== 0) {
-            const before = window.scrollY;
-            window.scrollBy(0, step);
-            if (window.scrollY !== before) {
+            const before = scroller.scrollTop;
+            scroller.scrollBy(0, step);
+            if (scroller.scrollTop !== before) {
                 this.updateOffset();
             }
         }

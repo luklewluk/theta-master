@@ -237,7 +237,7 @@ input[type="range"] { accent-color: var(--ink); }
 .chain-facts dt { color: var(--ink-faint); }
 .chain-facts dd { font-weight: 600; }
 .chain-hint { color: var(--ink-faint); font-size: var(--step--1); margin: 0.5rem 0; }
-/* No scroll box: the page scrolls, the header sticks under the tape, and columns hide when the chain is too narrow. */
+/* No scroll box: the page scrolls, the header sticks under the tape, and columns hide when the chain is too narrow. A phone scrolls a box instead. */
 .chain-scroll { overflow-x: clip; border-top: 1px solid var(--rule); }
 .chain-fit { color: var(--ink-faint); font-size: var(--step--1); margin: -0.25rem 0 0.5rem; }
 
@@ -395,6 +395,12 @@ input[type="number"], select {
     .tape-name { display: none; }
     .tape-figures { grid-column: 1 / -1; justify-self: start; gap: 1rem; flex-wrap: wrap; }
     .chain-summary { grid-template-columns: 1fr; }
+    /* Every picked column, scrolled sideways. The box scrolls down too, so that the header can stick in it. */
+    .chain-scroll { overflow: auto; max-height: calc(100dvh - var(--tape-bottom, var(--tape-h))); }
+    .chain-table thead th { top: 0; z-index: 3; }
+    .chain-table .strike-col { position: sticky; left: 0; right: 0; z-index: 2; }
+    .chain-table thead .strike-col { z-index: 4; }
+    .spot-row span { position: sticky; left: 0; right: 0; top: auto; }
     /* minmax(0, ...): a long option text would otherwise widen the column past the screen. */
     .setup-form, .setup-basics, .setup-advanced-body { grid-template-columns: minmax(0, 1fr); }
     .setup-form { padding: 1.25rem; }
