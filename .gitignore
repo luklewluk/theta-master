@@ -20,3 +20,7 @@
 /phpunit.xml
 /.phpunit.cache/
 ###< phpunit/phpunit ###
+
+# Local tools
+/.idea/
+/.playwright-mcp/
