@@ -395,6 +395,7 @@ export default class extends Controller {
             this.submitTarget.disabled = false;
             return;
         }
+        window.dispatchEvent(new CustomEvent('ticket:sent'));
         Turbo.visit(window.location.href, { action: 'replace' });
     }
 

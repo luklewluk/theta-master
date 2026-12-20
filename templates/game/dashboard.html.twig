@@ -47,7 +47,7 @@
     {# Wide screens remember the panel state in a cookie. Narrow screens open it as a drawer that starts closed. #}
     {% set ticketClosed = app.request.cookies.get('ticket_panel') == 'closed' %}
     <aside class="dock{{ ticketClosed ? ' is-closed' }}" aria-label="Order ticket" data-controller="dock"
-           data-action="ticket:add@window->dock#open ticket:load@window->dock#open ticket:legs@window->dock#count keydown.esc->dock#escape">
+           data-action="ticket:add@window->dock#open ticket:load@window->dock#open ticket:sent@window->dock#close ticket:legs@window->dock#count keydown.esc->dock#escape">
         <button type="button" class="dock-rail" data-dock-target="toggle" data-action="dock#toggle" data-hotkey="t" title="Shortcut: T"
                 aria-controls="ticket-panel" aria-expanded="{{ ticketClosed ? 'false' : 'true' }}" aria-label="{{ ticketClosed ? 'Show' : 'Hide' }} order ticket">
             <svg class="dock-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3l5 5-5 5" fill="none" stroke="currentColor" stroke-width="2"/></svg>

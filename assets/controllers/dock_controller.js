@@ -39,6 +39,13 @@ export default class extends Controller {
         }
     }
 
+    // The ticket is empty after an order: the cookie, written before the page reloads, keeps the panel closed.
+    close() {
+        if (this.isOpen()) {
+            this.set(false);
+        }
+    }
+
     escape() {
         if (this.isOpen()) {
             this.set(false);
