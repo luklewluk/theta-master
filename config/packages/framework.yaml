@@ -6,6 +6,12 @@ framework:
     # Note that the session will be started ONLY if you read or write from it.
     session:
         isolate_attributes: true
+        # The game lives in the session. The share dir survives deploys, and the server's cron cleans only
+        # PHP's own session dir, so PHP's collector has to remove old games here.
+        save_path: '%kernel.share_dir%/sessions'
+        cookie_lifetime: 2592000
+        gc_maxlifetime: 2592000
+        gc_probability: 1
 
     #esi: true
     #fragments: true
