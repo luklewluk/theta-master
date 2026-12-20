@@ -1,0 +1,18 @@
+<section class="report" aria-label="What happened">
+    <h2 class="report-title">
+        {{ report.fromDate|date('D j M') }} to {{ report.toDate|date('D j M') }}
+        <span class="sub">{{ report.days }} trading day{{ report.days > 1 ? 's' }}</span>
+    </h2>
+    <p class="report-figures">
+        <span>{{ game.ticker }} <b class="tone-{{ report.spotChange|tone }}">{{ report.spotChange|pct(2, true) }}</b></span>
+        <span>IV30 <b class="tone-{{ report.iv30Change|tone(0.0005) }}">{{ report.iv30Change|vol(1, true) }} pts</b></span>
+        <span>Account <b class="tone-{{ report.netLiqChange|tone(0.005) }}">{{ report.netLiqChange|money(2, true) }}</b></span>
+    </p>
+    {% if report.entries %}
+        <ul class="report-entries">
+            {% for entry in report.entries %}
+                <li class="entry entry-{{ entry.category }}"><span class="entry-date">{{ entry.date|date('M j') }}</span> {{ entry.message }}</li>
+            {% endfor %}
+        </ul>
+    {% endif %}
+</section>

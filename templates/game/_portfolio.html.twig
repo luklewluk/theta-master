@@ -1,0 +1,117 @@
+<section class="sheet portfolio" aria-labelledby="portfolio-title"
+         data-controller="positions"
+         data-positions-roll-url-value="{{ path('api_roll') }}"
+         data-positions-exercise-url-value="{{ path('api_exercise') }}">
+    <h2 id="portfolio-title" class="sheet-title">Portfolio</h2>
+
+    <dl class="account">
+        <div class="account-main"><dt>Net liquidation</dt><dd>{{ account.netLiq|money }}</dd></div>
+        <div><dt>Today</dt><dd class="tone-{{ account.dayPnl|tone(0.005) }}">{{ account.dayPnl|money(2, true) }}</dd></div>
+        <div><dt>Since start</dt><dd class="tone-{{ account.totalPnl|tone(0.005) }}">{{ account.totalPnl|money(2, true) }} <span class="sub">{{ performance.return|pct(2, true) }}</span></dd></div>
+        <div><dt>Cash</dt><dd>{{ account.cash|money }}</dd></div>
+        <div><dt>Margin requirement</dt><dd>{{ account.margin|money }}</dd></div>
+        <div><dt>Buying power</dt><dd class="{{ account.buyingPower < 0 ? 'tone-down' }}">{{ account.buyingPower|money }}</dd></div>
+        <div><dt>Realized P&amp;L</dt><dd>{{ account.realizedPnl|money(2, true) }}</dd></div>
+        <div><dt>Commissions</dt><dd>{{ account.commissions|money }}</dd></div>
+        <div><dt>Interest and dividends</dt><dd>{{ (account.interest + account.dividends)|money(2, true) }}</dd></div>
+        <div><dt>Max drawdown</dt><dd>{{ performance.maxDrawdown|pct(1) }}</dd></div>
+        <div><dt>Sharpe ratio</dt><dd>{{ performance.sharpe|num(2) }}</dd></div>
+        <div><dt>Winning closes</dt><dd>{{ performance.winRate is null ? '–' : performance.winRate|pct(0) }} <span class="sub">of {{ performance.closingFills }}</span></dd></div>
+    </dl>
+
+    <h3 class="sub-title">Portfolio greeks</h3>
+    <dl class="greeks">
+        <div><dt>Delta</dt><dd>{{ totals.delta|num(1) }} <span class="sub">shares, {{ (totals.delta * market.spot)|money(0) }}</span></dd></div>
+        <div><dt>Gamma</dt><dd>{{ totals.gamma|num(2) }} <span class="sub">Δ per $1</span></dd></div>
+        <div><dt>Theta</dt><dd class="tone-{{ totals.theta|tone(0.005) }}">{{ totals.theta|money(2, true) }} <span class="sub">per day</span></dd></div>
+        <div><dt>Vega</dt><dd>{{ totals.vega|money(2, true) }} <span class="sub">per vol pt</span></dd></div>
+        <div><dt>Rho</dt><dd>{{ totals.rho|money(2, true) }} <span class="sub">per 1% rate</span></dd></div>
+        <div><dt>Psi</dt><dd>{{ totals.psi|money(2, true) }} <span class="sub">per 1% yield</span></dd></div>
+        <div><dt>Vanna</dt><dd>{{ totals.vanna|num(2) }} <span class="sub">Δ per vol pt</span></dd></div>
+        <div><dt>Charm</dt><dd>{{ totals.charm|num(2) }} <span class="sub">Δ per day</span></dd></div>
+        <div><dt>Vomma</dt><dd>{{ totals.vomma|num(2) }} <span class="sub">vega per vol pt</span></dd></div>
+        <div><dt>Veta</dt><dd>{{ totals.veta|num(2) }} <span class="sub">vega per day</span></dd></div>
+        <div><dt>Speed</dt><dd>{{ totals.speed|num(4) }} <span class="sub">Γ per $1</span></dd></div>
+        <div><dt>Zomma</dt><dd>{{ totals.zomma|num(4) }} <span class="sub">Γ per vol pt</span></dd></div>
+        <div><dt>Color</dt><dd>{{ totals.color|num(4) }} <span class="sub">Γ per day</span></dd></div>
+        <div><dt>Ultima</dt><dd>{{ totals.ultima|num(4) }} <span class="sub">vomma per vol pt</span></dd></div>
+    </dl>
+
+    <h3 class="sub-title">Positions</h3>
+    {% if positions is empty %}
+        <p class="empty">No open positions.</p>
+    {% else %}
+        <div class="bulk">
+            <span data-positions-target="count">Select positions to close or roll them together.</span>
+            <button type="button" class="btn btn-quiet" data-action="positions#closeSelected" data-positions-target="bulk" disabled>Close selected</button>
+            <button type="button" class="btn btn-quiet" data-action="positions#rollSelected" data-positions-target="bulk" disabled>Roll selected</button>
+            <label>Expiries forward <input type="number" min="0" max="20" value="1" data-positions-target="expiryShift"></label>
+            <label>Strike steps <input type="number" min="-20" max="20" value="0" data-positions-target="strikeShift"></label>
+        </div>
+        <div class="positions-scroll">
+            <table class="positions-table">
+                <thead>
+                    <tr>
+                        <th><span class="visually-hidden">Select</span></th>
+                        <th class="left">Position</th>
+                        <th>Qty</th>
+                        <th>DTE</th>
+                        <th>Avg</th>
+                        <th>Bid</th>
+                        <th>Ask</th>
+                        <th>Mark</th>
+                        <th>IV</th>
+                        <th>Value</th>
+                        <th>P&amp;L</th>
+                        <th>Delta</th>
+                        <th>Gamma</th>
+                        <th>Theta</th>
+                        <th>Vega</th>
+                        <th>Rho</th>
+                        <th><span class="visually-hidden">Actions</span></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for view in positions %}
+                        {% set contract = view.position.contract %}
+                        {% set key = contract.key %}
+                        <tr>
+                            {% set advice = coach.forContract(key) %}
+                            <td class="select-cell">
+                                {%- if advice %}<span class="dot dot-{{ advice.flag.value }}" title="{{ advice.flag.label }}: {{ advice.reasons|first }}"><span class="visually-hidden">{{ advice.flag.label }}</span></span>{% endif -%}
+                                {% if not contract.isStock %}<input type="checkbox" value="{{ key }}" data-quantity="{{ view.position.quantity }}" data-positions-target="select" data-action="positions#selectionChanged" aria-label="Select {{ contract.label(game.ticker) }}">{% endif %}</td>
+                            <th scope="row" class="left">
+                                {{ contract.label(game.ticker) }}
+                                {% if not contract.isStock and view.quote.intrinsic > 0 %}<span class="tag">ITM</span>{% endif %}
+                            </th>
+                            <td class="tone-{{ view.position.quantity|tone }}">{{ view.position.quantity|signed(0) }}</td>
+                            <td>{{ contract.isStock ? '' : (view.quote.time * 365)|round }}</td>
+                            <td>{{ view.position.averagePrice|num }}</td>
+                            <td>{{ view.quote.bid|num }}</td>
+                            <td>{{ view.quote.ask|num }}</td>
+                            <td>{{ view.quote.mid|num }}</td>
+                            <td>{{ contract.isStock ? '' : view.quote.iv|vol }}</td>
+                            <td>{{ view.marketValue|money(0) }}</td>
+                            <td class="tone-{{ view.unrealizedPnl|tone(0.005) }}">{{ view.unrealizedPnl|money(0, true) }}</td>
+                            <td>{{ view.greeks.delta|num(1) }}</td>
+                            <td>{{ view.greeks.gamma|num(2) }}</td>
+                            <td>{{ view.greeks.theta|num(2) }}</td>
+                            <td>{{ view.greeks.vega|num(2) }}</td>
+                            <td>{{ view.greeks.rho|num(2) }}</td>
+                            <td class="row-actions">
+                                <button type="button" class="link" data-action="positions#close" data-contract="{{ key }}" data-quantity="{{ view.position.quantity }}">Close</button>
+                                {% if not contract.isStock %}
+                                    <button type="button" class="link" data-action="positions#roll" data-contract="{{ key }}">Roll</button>
+                                    {% if view.position.quantity > 0 %}
+                                        <button type="button" class="link" data-action="positions#exercise" data-contract="{{ key }}" data-quantity="{{ view.position.quantity }}">Exercise</button>
+                                    {% endif %}
+                                {% endif %}
+                            </td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        <p class="positions-error" data-positions-target="error" role="alert" hidden></p>
+    {% endif %}
+</section>

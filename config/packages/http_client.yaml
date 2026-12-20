@@ -1,0 +1,5 @@
+# yaml-language-server: $schema=../schema.json
+when@test:
+    http_client:
+        # Synthetic market data for historical games: tests never call Yahoo or Cboe.
+        mock_response_factory: App\Tests\Support\HistoryResponses

@@ -1,0 +1,10 @@
+<div class="notice notice-reveal" role="status">
+    <p class="reveal-name">{{ reveal.name }} <span class="reveal-symbol">{{ reveal.symbol }}</span></p>
+    <p>
+        From {{ reveal.from|date('D j M Y') }} to {{ reveal.to|date('D j M Y') }}.
+        The stock went from {{ reveal.startPrice|money }} to {{ reveal.endPrice|money }}
+        (<span class="tone-{{ reveal.change|tone }}">{{ reveal.change|pct(1, true) }}</span>),
+        and the VIX ranged from {{ reveal.vixLow|number_format(1) }} to {{ reveal.vixHigh|number_format(1) }}.
+        The charts now show the real dates.
+    </p>
+</div>

@@ -1,0 +1,33 @@
+<header class="tape">
+    <div class="tape-id">
+        <span class="tape-ticker">{{ game.ticker }}</span>
+        <span class="tape-name">{{ game.companyName }}</span>
+    </div>
+    <div class="tape-quote">
+        <span class="tape-spot">{{ market.spot|num }}</span>
+        <span class="tape-change tone-{{ market.change|tone }}">{{ market.change|signed }} <span class="tape-change-pct">{{ market.changePct|pct(2, true) }}</span></span>
+    </div>
+    <dl class="tape-figures">
+        <div>
+            <dt>IV30</dt>
+            <dd>{{ market.iv30|vol }} <span class="tone-{{ market.iv30Change|tone(0.0005) }}">{{ market.iv30Change|vol(1, true) }}</span></dd>
+        </div>
+        <div>
+            <dt>{{ game.market.date|date('l') }}</dt>
+            <dd>{{ game.market.date|date('j M Y') }}</dd>
+        </div>
+        <div>
+            <dt>Trading day</dt>
+            <dd>{{ game.day }}{% if game.config.gameLength %} of {{ game.config.gameLength }}{% endif %}</dd>
+        </div>
+    </dl>
+    <form class="tape-actions" method="post" action="{{ path('app_advance') }}" data-turbo-submits-with="Simulating…">
+        <button type="submit" name="mode" value="day" class="btn btn-next" data-hotkey="n" title="Shortcut: N" {{ not game.isActive ? 'disabled' }}>Next day</button>
+        <button type="submit" name="mode" value="week" class="btn btn-tape" data-hotkey="w" title="Shortcut: W" {{ not game.isActive ? 'disabled' }}>+1 week</button>
+        <button type="submit" name="mode" value="expiry" class="btn btn-tape" data-hotkey="e" title="Shortcut: E" {{ not game.isActive ? 'disabled' }}>To next expiry</button>
+        {% if game.isActive %}
+            <button type="submit" formaction="{{ path('app_end') }}" class="btn btn-tape" data-controller="confirm" data-action="confirm#confirm" data-turbo-submits-with="Ending…" title="Ends the game and shows the results{{ game.scenario ? ', with the real stock and dates' }}">End game</button>
+        {% endif %}
+        <a href="{{ path('app_new') }}" class="btn btn-tape" data-turbo="false">New game</a>
+    </form>
+</header>

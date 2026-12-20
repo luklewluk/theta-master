@@ -1,0 +1,213 @@
+<?php
+
+namespace App\Coach;
+
+use App\Game\PositionView;
+use App\Market\MarketSnapshot;
+use App\Market\TradingCalendar;
+use App\Pricing\OptionRight;
+use App\Trading\Contract;
+
+final class TradeGrouper
+{
+    /**
+     * @param list<PositionView> $views
+     *
+     * @return list<Trade>
+     */
+    public static function group(array $views, MarketSnapshot $market): array
+    {
+        $shares = null;
+        $byExpiry = [];
+        foreach ($views as $view) {
+            if ($view->position->contract->isStock()) {
+                $shares = $view;
+            } else {
+                $byExpiry[$view->position->contract->expiry->format('Y-m-d')][] = $view;
+            }
+        }
+        ksort($byExpiry);
+
+        $groups = [];
+        $dates = array_keys($byExpiry);
+        $merged = [];
+        foreach ($dates as $i => $date) {
+            if (isset($merged[$date])) {
+                continue;
+            }
+            $group = $byExpiry[$date];
+            $timeSpread = false;
+            foreach (OptionRight::cases() as $right) {
+                if (self::net($group, $right) >= 0) {
+                    continue;
+                }
+                // Uncovered shorts with longs of the same right in a later expiry: a calendar or a diagonal.
+                foreach (\array_slice($dates, $i + 1) as $later) {
+                    if (!isset($merged[$later]) && self::net($byExpiry[$later], $right) > 0) {
+                        $group = array_merge($group, $byExpiry[$later]);
+                        $merged[$later] = true;
+                        $timeSpread = true;
+                        break;
+                    }
+                }
+            }
+            $groups[] = [$group, $timeSpread, null];
+        }
+
+        if (null !== $shares) {
+            $quantity = $shares->position->quantity;
+            $covered = $quantity > 0 ? OptionRight::Call : OptionRight::Put;
+            foreach ($groups as $i => [$group]) {
+                if (abs($quantity) >= Contract::MULTIPLIER && self::net($group, $covered) < 0) {
+                    $groups[$i][2] = $shares;
+                    $shares = null;
+                    break;
+                }
+            }
+            if (null !== $shares) {
+                $groups[] = [[], false, $shares];
+            }
+        }
+
+        return array_map(static fn (array $group): Trade => self::trade($group[0], $group[1], $group[2], $market), $groups);
+    }
+
+    /**
+     * Worst loss at expiry of options of one expiry, or null when it is unbounded (more short calls than long calls).
+     *
+     * @param list<array{Contract, int}> $legs contracts and signed quantities
+     */
+    public static function maxLoss(array $legs, float $openCash): ?float
+    {
+        $netCalls = 0;
+        $prices = [0.0];
+        foreach ($legs as [$contract, $quantity]) {
+            $prices[] = $contract->strike;
+            if (OptionRight::Call === $contract->right) {
+                $netCalls += $quantity;
+            }
+        }
+        if ($netCalls < 0) {
+            return null;
+        }
+        $prices[] = 2 * max($prices);
+
+        $worst = 0.0;
+        foreach ($prices as $price) {
+            $payoff = $openCash;
+            foreach ($legs as [$contract, $quantity]) {
+                $payoff += $quantity * $contract->multiplier() * $contract->intrinsic($price);
+            }
+            $worst = min($worst, $payoff);
+        }
+
+        return -$worst;
+    }
+
+    /**
+     * @param list<PositionView> $options
+     */
+    private static function trade(array $options, bool $timeSpread, ?PositionView $shares, MarketSnapshot $market): Trade
+    {
+        $openCash = $closeCash = 0.0;
+        $expiry = null;
+        foreach ($options as $view) {
+            $position = $view->position;
+            $openCash -= $position->quantity * $position->averagePrice * Contract::MULTIPLIER;
+            $closeCash += $position->quantity * $view->quote->fillPrice(-$position->quantity) * Contract::MULTIPLIER;
+            $expiry = null === $expiry || $position->contract->expiry < $expiry ? $position->contract->expiry : $expiry;
+        }
+
+        $shareQuantity = $shares?->position->quantity ?? 0;
+        $undefined = self::uncovered($options, OptionRight::Call, max(0, intdiv($shareQuantity, Contract::MULTIPLIER)))
+            || self::uncovered($options, OptionRight::Put, max(0, intdiv(-$shareQuantity, Contract::MULTIPLIER)));
+
+        $maxLoss = null;
+        if (!$undefined && null === $shares && [] !== $options) {
+            $maxLoss = $timeSpread
+                ? max(0.0, -$openCash)
+                : self::maxLoss(array_map(static fn (PositionView $view): array => [$view->position->contract, $view->position->quantity], $options), $openCash);
+        }
+
+        return new Trade(
+            self::label($options, $shareQuantity, $timeSpread, $openCash),
+            $options,
+            $shares,
+            $expiry,
+            null === $expiry ? 0 : TradingCalendar::calendarDays($market->state->date, $expiry),
+            $openCash,
+            $closeCash,
+            $maxLoss,
+            $undefined,
+            $timeSpread,
+        );
+    }
+
+    /**
+     * @param list<PositionView> $options
+     */
+    private static function net(array $options, OptionRight $right): int
+    {
+        $net = 0;
+        foreach ($options as $view) {
+            if ($view->position->contract->right === $right) {
+                $net += $view->position->quantity;
+            }
+        }
+
+        return $net;
+    }
+
+    /**
+     * @param list<PositionView> $options
+     */
+    private static function uncovered(array $options, OptionRight $right, int $coveredByShares): bool
+    {
+        return self::net($options, $right) + $coveredByShares < 0;
+    }
+
+    /**
+     * @param list<PositionView> $options
+     */
+    private static function label(array $options, int $shares, bool $timeSpread, float $openCash): string
+    {
+        if ([] === $options) {
+            return 'Shares';
+        }
+
+        $strikes = [];
+        foreach ($options as $view) {
+            $contract = $view->position->contract;
+            $strikes[$contract->right->value.($view->position->quantity < 0 ? 'S' : 'L')][] = $contract->strike;
+        }
+        $has = static fn (string ...$kinds): bool => \count($kinds) === \count($strikes) && [] === array_diff($kinds, array_keys($strikes));
+        $one = static fn (string $kind): bool => 1 === \count($strikes[$kind] ?? []);
+
+        if ($timeSpread) {
+            $rights = array_unique(array_map(static fn (PositionView $view): string => $view->position->contract->right->value, $options));
+            $name = 1 === \count(array_unique(array_merge(...array_values($strikes)))) ? 'calendar' : 'diagonal';
+
+            return 1 === \count($rights) ? (OptionRight::Call->value === reset($rights) ? 'Call ' : 'Put ').$name : 'Double '.$name;
+        }
+        if ($shares > 0 && isset($strikes['CS']) && !isset($strikes['PS']) && !isset($strikes['CL'])) {
+            return isset($strikes['PL']) ? 'Collar' : 'Covered call';
+        }
+        if ($shares < 0 && $has('PS')) {
+            return 'Covered put';
+        }
+
+        return match (true) {
+            $has('PS') => 'Short put',
+            $has('CS') => 'Short call',
+            $has('PL') => 'Long put',
+            $has('CL') => 'Long call',
+            $has('PS', 'CS') => $strikes['PS'] === $strikes['CS'] ? 'Short straddle' : 'Short strangle',
+            $has('PL', 'CL') => $strikes['PL'] === $strikes['CL'] ? 'Long straddle' : 'Long strangle',
+            $has('PS', 'PL') && $one('PS') && $one('PL') => $openCash > 0 ? 'Put credit spread' : 'Put debit spread',
+            $has('CS', 'CL') && $one('CS') && $one('CL') => $openCash > 0 ? 'Call credit spread' : 'Call debit spread',
+            $has('PS', 'PL', 'CS', 'CL') && $one('PS') && $one('CS') => $strikes['PS'] === $strikes['CS'] ? 'Iron butterfly' : 'Iron condor',
+            $has('PS', 'CS', 'CL') => 'Jade lizard',
+            default => 'Custom',
+        };
+    }
+}

@@ -1,0 +1,53 @@
+<section class="strip" aria-label="Market">
+    <dl>
+        <div>
+            <dt>Open, high, low</dt>
+            <dd>{{ market.bar.open|num }} <span class="sub">{{ market.bar.high|num }} / {{ market.bar.low|num }}</span></dd>
+        </div>
+        <div>
+            <dt>Historical vol 20d / 60d</dt>
+            <dd>{{ market.hv20|vol }} <span class="sub">{{ market.hv60|vol }}</span></dd>
+        </div>
+        <div>
+            <dt>Implied vol 30d / 90d</dt>
+            <dd>{{ market.iv30|vol }} <span class="sub">{{ market.iv90|vol }}</span></dd>
+        </div>
+        <div>
+            <dt>IV rank / percentile</dt>
+            <dd>{{ (market.ivRank * 100)|round }} <span class="sub">{{ (market.ivPercentile * 100)|round }}%</span></dd>
+        </div>
+        <div>
+            <dt>Term structure</dt>
+            <dd class="term-{{ market.termShape|lower }}">{{ market.termShape }} <span class="sub">{{ market.termSlope|vol(1, true) }}</span>
+                {%- if market.termEvent %}<span class="sub" title="The earnings report inside 30 days lifts the 30-day IV by {{ market.termEvent|vol(1) }} points.">, earnings {{ market.termEvent|vol(1, true) }}</span>{% endif %}</dd>
+        </div>
+        <div>
+            <dt title="30-day IV of the 25-delta call minus the 25-delta put. Negative: puts cost more than calls.">Skew 25Δ RR</dt>
+            <dd>{{ market.rr25|vol(1, true) }}</dd>
+        </div>
+        <div>
+            <dt title="Average 30-day IV of the call and the put at the same delta, minus the ATM IV. Higher: the wings cost more than the middle, and the smile curves up more.">Convexity 25Δ / 10Δ fly</dt>
+            <dd>{{ market.bf25|vol(1, true) }} <span class="sub">{{ market.bf10|vol(1, true) }}</span></dd>
+        </div>
+        <div>
+            <dt>Return skew / kurtosis 60d</dt>
+            <dd>{{ market.skewness|signed }} <span class="sub">{{ market.kurtosis|num(1) }}</span></dd>
+        </div>
+        <div>
+            <dt>Next earnings</dt>
+            <dd>
+                {% if market.earnings %}
+                    {{ market.earnings.date|date('M j') }} <span class="sub">in {{ market.earnings.days }}d, priced ±{{ market.earnings.impliedMove|pct }}</span>
+                {% elseif game.scenario %}
+                    <span title="Real earnings gaps are in the prices, but their dates are not shown and the options do not price them.">Not shown</span>
+                {% else %}
+                    None
+                {% endif %}
+            </dd>
+        </div>
+        <div>
+            <dt>Rate / dividend yield</dt>
+            <dd>{{ market.rate|pct(2) }} <span class="sub">{{ market.dividendYield|pct(2) }}</span></dd>
+        </div>
+    </dl>
+</section>

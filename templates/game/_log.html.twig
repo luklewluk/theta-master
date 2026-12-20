@@ -1,0 +1,10 @@
+<section class="sheet log" aria-labelledby="log-title">
+    <h2 id="log-title" class="sheet-title">Activity</h2>
+    <ol class="log-list" reversed>
+        {% for entry in log %}
+            <li class="entry entry-{{ entry.category }}"><span class="entry-date">{{ entry.date|date('M j') }}</span> {{ entry.message }}</li>
+        {% else %}
+            <li class="empty">Nothing yet.</li>
+        {% endfor %}
+    </ol>
+</section>

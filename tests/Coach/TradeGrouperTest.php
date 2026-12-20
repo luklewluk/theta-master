@@ -1,0 +1,83 @@
+<?php
+
+namespace App\Tests\Coach;
+
+use App\Coach\TradeGrouper;
+use App\Pricing\OptionRight;
+use App\Trading\Contract;
+use App\Tests\Support\CoachFixture;
+use PHPUnit\Framework\TestCase;
+
+final class TradeGrouperTest extends TestCase
+{
+    public function testAStrangleIsOneUndefinedRiskTrade(): void
+    {
+        $game = CoachFixture::game();
+        CoachFixture::open($game, CoachFixture::option($game, OptionRight::Put, 85, 45), -1);
+        CoachFixture::open($game, CoachFixture::option($game, OptionRight::Call, 115, 45), -1);
+
+        $trades = TradeGrouper::group(CoachFixture::views($game), $game->snapshot());
+
+        self::assertCount(1, $trades);
+        self::assertSame('Short strangle', $trades[0]->label);
+        self::assertTrue($trades[0]->undefinedRisk);
+        self::assertTrue($trades[0]->isCredit());
+        self::assertNull($trades[0]->maxLoss);
+    }
+
+    public function testSharesAndAShortCallMakeACoveredCall(): void
+    {
+        $game = CoachFixture::game();
+        CoachFixture::open($game, Contract::stock(), 100, 100.0);
+        CoachFixture::open($game, CoachFixture::option($game, OptionRight::Call, 110, 45), -1);
+
+        $trades = TradeGrouper::group(CoachFixture::views($game), $game->snapshot());
+
+        self::assertCount(1, $trades);
+        self::assertSame('Covered call', $trades[0]->label);
+        self::assertFalse($trades[0]->undefinedRisk);
+        self::assertTrue($trades[0]->isCredit(), 'the credit is the call premium');
+    }
+
+    public function testAShortFrontCallWithALongBackCallIsACalendar(): void
+    {
+        $game = CoachFixture::game();
+        CoachFixture::open($game, CoachFixture::option($game, OptionRight::Call, 100, 30), -1);
+        CoachFixture::open($game, CoachFixture::option($game, OptionRight::Call, 100, 90), 1);
+
+        $trades = TradeGrouper::group(CoachFixture::views($game), $game->snapshot());
+
+        self::assertCount(1, $trades);
+        self::assertSame('Call calendar', $trades[0]->label);
+        self::assertTrue($trades[0]->timeSpread);
+        self::assertFalse($trades[0]->undefinedRisk);
+        self::assertFalse($trades[0]->isCredit());
+        self::assertEqualsWithDelta(-$trades[0]->openCash, $trades[0]->maxLoss, 1e-6);
+    }
+
+    public function testAnIronCondorRisksTheWidthMinusTheCredit(): void
+    {
+        $game = CoachFixture::game();
+        $legs = [[OptionRight::Put, 80, 1, 0.40], [OptionRight::Put, 85, -1, 1.00], [OptionRight::Call, 115, -1, 1.10], [OptionRight::Call, 120, 1, 0.50]];
+        foreach ($legs as [$right, $strike, $quantity, $price]) {
+            CoachFixture::open($game, CoachFixture::option($game, $right, $strike, 45), $quantity, $price);
+        }
+
+        [$trade] = TradeGrouper::group(CoachFixture::views($game), $game->snapshot());
+
+        self::assertSame('Iron condor', $trade->label);
+        self::assertEqualsWithDelta(120.0, $trade->openCash, 1e-6);
+        self::assertEqualsWithDelta(500 - 120, $trade->maxLoss, 1e-6);
+    }
+
+    public function testSharesWithoutOptionsAreTheirOwnTrade(): void
+    {
+        $game = CoachFixture::game();
+        CoachFixture::open($game, Contract::stock(), 200, 95.0);
+        CoachFixture::open($game, CoachFixture::option($game, OptionRight::Put, 90, 45), -1);
+
+        $trades = TradeGrouper::group(CoachFixture::views($game), $game->snapshot());
+
+        self::assertSame(['Short put', 'Shares'], array_map(static fn ($trade): string => $trade->label, $trades));
+    }
+}

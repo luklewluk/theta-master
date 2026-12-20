@@ -1,0 +1,61 @@
+{% extends 'base.html.twig' %}
+
+{% block title %}{{ game.ticker }} {{ market.spot|num }} | Theta Master{% endblock %}
+
+{% block body %}
+<div class="desk" data-controller="hotkeys" data-action="keydown@window->hotkeys#press">
+    {{ include('game/_tape.html.twig') }}
+
+    <div class="desk-main">
+        {{ include('game/_market.html.twig') }}
+
+        <div class="notices">
+            {% for message in app.flashes('success') %}
+                <p class="notice notice-ok" role="status">{{ message }}</p>
+            {% endfor %}
+            {% if reveal %}
+                {{ include('game/_reveal.html.twig') }}
+            {% endif %}
+            {% if game.status.value == 'bankrupt' %}
+                <p class="notice notice-alert" role="alert">The account is blown and every position was closed. Start a new game to trade again.</p>
+            {% elseif game.status.value == 'finished' %}
+                <p class="notice notice-info" role="status">The game is over after {{ game.day }} trading days, with a return of {{ performance.return|pct(2, true) }}. Start a new game to play again.</p>
+            {% elseif game.marginCallDay is not null %}
+                <p class="notice notice-alert" role="alert">Margin call: the requirement of {{ account.margin|money }} is above net liquidation of {{ account.netLiq|money }}. Close or hedge positions before the next close, or the desk liquidates them.</p>
+            {% endif %}
+            {% if app.request.query.has('report') and game.lastReport %}
+                {{ include('game/_report.html.twig', {report: game.lastReport}) }}
+            {% endif %}
+        </div>
+
+        {{ include('game/_coach.html.twig') }}
+        {{ include('game/_portfolio.html.twig') }}
+
+        <div class="workspace">
+            <div class="workspace-main">
+                <turbo-frame id="chain" data-turbo-action="advance">
+                    {{ include('game/_chain.html.twig') }}
+                </turbo-frame>
+                {{ include('game/_charts.html.twig') }}
+            </div>
+        </div>
+
+        {{ include('game/_log.html.twig') }}
+    </div>
+
+    {# Wide screens remember the panel state in a cookie. Narrow screens open it as a drawer that starts closed. #}
+    {% set ticketClosed = app.request.cookies.get('ticket_panel') == 'closed' %}
+    <aside class="dock{{ ticketClosed ? ' is-closed' }}" aria-label="Order ticket" data-controller="dock"
+           data-action="ticket:add@window->dock#open ticket:load@window->dock#open ticket:legs@window->dock#count keydown.esc->dock#escape">
+        <button type="button" class="dock-rail" data-dock-target="toggle" data-action="dock#toggle" data-hotkey="t" title="Shortcut: T"
+                aria-controls="ticket-panel" aria-expanded="{{ ticketClosed ? 'false' : 'true' }}" aria-label="{{ ticketClosed ? 'Show' : 'Hide' }} order ticket">
+            <svg class="dock-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3l5 5-5 5" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+            <span class="dock-label" aria-hidden="true">Order ticket</span>
+            <span class="dock-count" data-dock-target="count" hidden></span>
+        </button>
+        <div id="ticket-panel" class="dock-panel">
+            {{ include('game/_ticket.html.twig') }}
+        </div>
+    </aside>
+</div>
+{% endblock %}

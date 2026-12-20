@@ -1,0 +1,252 @@
+<?php
+
+namespace App\Tests\Controller;
+
+use App\Tests\Support\HistoryResponses;
+use Symfony\Bundle\FrameworkBundle\KernelBrowser;
+use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
+use Symfony\Component\BrowserKit\Cookie;
+use Symfony\Component\Clock\Test\ClockSensitiveTrait;
+
+final class GameFlowTest extends WebTestCase
+{
+    use ClockSensitiveTrait;
+
+    private KernelBrowser $client;
+
+    protected function setUp(): void
+    {
+        $this->client = self::createClient();
+        self::mockTime('2027-01-04 18:00:00');
+    }
+
+    protected function tearDown(): void
+    {
+        HistoryResponses::$fail = false;
+        parent::tearDown();
+    }
+
+    public function testWithoutAGameTheDashboardAsksForANewOne(): void
+    {
+        $this->client->request('GET', '/');
+
+        self::assertResponseRedirects('/new');
+        $this->client->followRedirect();
+        self::assertPageTitleSame('New game | Theta Master');
+        self::assertSelectorTextSame('h1', 'Theta Master');
+    }
+
+    public function testPlaysAGame(): void
+    {
+        $this->startGame();
+        $crawler = $this->client->request('GET', '/');
+        self::assertResponseIsSuccessful();
+        self::assertSelectorTextContains('.tape-spot', '100.00');
+        self::assertSelectorExists('.strip dt[title]:contains("Skew 25Δ RR")');
+        self::assertSelectorExists('.strip dt[title]:contains("Convexity 25Δ / 10Δ fly")');
+        self::assertStringEndsWith('| Theta Master', $crawler->filter('title')->text());
+        $html = (string) $this->client->getResponse()->getContent();
+        self::assertLessThan(strpos($html, '<turbo-frame id="chain"'), strpos($html, 'class="sheet portfolio"'), 'the portfolio comes before the chain');
+        self::assertSelectorExists('.chain-table [data-action="chain#trade"]');
+        $expiry = $crawler->filter('.expiry')->eq(3)->attr('href');
+        parse_str(parse_url($expiry, \PHP_URL_QUERY), $query);
+
+        $legs = $this->json('/api/strategy', ['strategy' => 'iron_condor', 'expiry' => $query['expiry'], 'width' => 1, 'quantity' => 1])['legs'];
+        self::assertCount(4, $legs);
+
+        $analysis = $this->json('/api/analyze', ['legs' => $legs]);
+        self::assertGreaterThan(0, $analysis['order']['netCash'], 'an iron condor is a credit');
+        self::assertNull($analysis['order']['rejection']);
+        self::assertCount(4, $analysis['legs']);
+
+        $order = $this->json('/api/order', ['legs' => $legs]);
+        self::assertTrue($order['filled']);
+
+        $this->client->request('POST', '/advance', ['mode' => 'day']);
+        self::assertResponseRedirects('/?report=1');
+        $this->client->followRedirect();
+        self::assertSelectorExists('.report');
+        self::assertSelectorTextContains('.tape-figures', 'Trading day');
+
+        $contracts = array_column(array_filter($legs, static fn (array $leg): bool => $leg['quantity'] < 0), 'contract');
+        $roll = $this->json('/api/roll', ['contracts' => $contracts, 'expiryShift' => 1, 'strikeShift' => 0]);
+        self::assertCount(4, $roll['legs']);
+        self::assertTrue($this->json('/api/order', ['legs' => $roll['legs']])['filled']);
+
+        $this->client->request('POST', '/advance', ['mode' => 'expiry']);
+        self::assertResponseRedirects('/?report=1');
+        $this->client->request('POST', '/advance', ['mode' => 'week']);
+        self::assertResponseRedirects('/?report=1');
+        $this->client->followRedirect();
+        self::assertResponseIsSuccessful();
+    }
+
+    public function testChainRowsCarryTheirStrikeForDragging(): void
+    {
+        $this->startGame();
+
+        $crawler = $this->client->request('GET', '/');
+
+        self::assertMatchesRegularExpression('/^\d{4}-\d{2}-\d{2}$/', (string) $crawler->filter('.chain-table')->attr('data-expiry'));
+        $rows = $crawler->filter('.chain-table tbody tr[data-strike]');
+        self::assertGreaterThan(10, $rows->count());
+        $rows->each(static function ($row): void {
+            self::assertEqualsWithDelta((float) $row->filter('.strike-col')->text(), (float) $row->attr('data-strike'), 1e-9);
+        });
+    }
+
+    public function testRefusesAnOrderOverBuyingPower(): void
+    {
+        $this->startGame(['startingCash' => '2000']);
+        $crawler = $this->client->request('GET', '/');
+        $put = $crawler->filter('.quote-bid button')->last()->attr('data-contract');
+
+        $this->client->jsonRequest('POST', '/api/order', ['legs' => [['contract' => $put, 'quantity' => -50]]]);
+
+        self::assertResponseStatusCodeSame(422);
+        self::assertStringContainsString('buying power', json_decode($this->client->getResponse()->getContent(), true)['message']);
+    }
+
+    public function testRejectsInvalidLegs(): void
+    {
+        $this->startGame();
+
+        $this->client->jsonRequest('POST', '/api/analyze', ['legs' => [['contract' => 'X|bad', 'quantity' => 1]]]);
+
+        self::assertResponseStatusCodeSame(422);
+    }
+
+    public function testCashInterestCanBeTurnedOff(): void
+    {
+        $this->startGame(['cashInterest' => '0']);
+
+        $this->client->request('POST', '/advance', ['mode' => 'week']);
+        $crawler = $this->client->followRedirect();
+
+        self::assertSame('$0.00', $crawler->filterXPath('//dt[.="Interest and dividends"]/following-sibling::dd')->text());
+    }
+
+    public function testNewGameReplacesTheCurrentOne(): void
+    {
+        $this->startGame(['seed' => '1']);
+        $first = $this->client->request('GET', '/')->filter('.tape-ticker')->text();
+        $this->startGame(['seed' => '2', 'startingPrice' => '50']);
+
+        $crawler = $this->client->request('GET', '/');
+        self::assertSelectorTextContains('.tape-spot', '50.00');
+        self::assertNotSame('', $first);
+        self::assertCount(1, $crawler->filter('.log-list li'), 'only the new game is in the log');
+    }
+
+    public function testTheOrderTicketIsAPanelOnTheRightThatRemembersWhenItIsHidden(): void
+    {
+        $this->startGame();
+        $crawler = $this->client->request('GET', '/');
+        self::assertSelectorExists('.dock:not(.is-closed) #ticket-panel .ticket');
+        self::assertSelectorNotExists('.workspace-side');
+        self::assertSame('true', $crawler->filter('.dock-rail')->attr('aria-expanded'));
+        self::assertSame('ticket-panel', $crawler->filter('.dock-rail')->attr('aria-controls'));
+
+        $this->client->getCookieJar()->set(new Cookie('ticket_panel', 'closed'));
+        $crawler = $this->client->request('GET', '/');
+        self::assertSelectorExists('.dock.is-closed .ticket');
+        self::assertSame('false', $crawler->filter('.dock-rail')->attr('aria-expanded'));
+        self::assertSame('Show order ticket', $crawler->filter('.dock-rail')->attr('aria-label'));
+    }
+
+    public function testTheCoachFollowsThePlan(): void
+    {
+        $this->startGame(['goal' => 'acquire', 'direction' => 'bullish', 'targetDelta' => '0.4']);
+        $crawler = $this->client->request('GET', '/');
+        self::assertSelectorExists('.coach-head .flag');
+        self::assertSame('Portfolio', $crawler->filter('.advice-title')->first()->text());
+        self::assertSame('On track', $crawler->filter('.advice .flag')->first()->text());
+        self::assertSame('acquire', $crawler->filter('.coach-plan select[name="goal"] option[selected]')->attr('value'));
+        self::assertSame('0.4', $crawler->filter('.coach-plan input[name="targetDelta"]')->attr('value'));
+
+        $idea = $crawler->filter('.advice [data-action="coach#load"]')->last();
+        $order = $this->json('/api/order', ['legs' => json_decode((string) $idea->attr('data-legs'), true)]);
+        self::assertTrue($order['filled'], 'a suggestion is a valid order');
+        $crawler = $this->client->request('GET', '/');
+        self::assertCount($crawler->filter('.positions-table tbody tr')->count(), $crawler->filter('.positions-table .dot'), 'one flag per position');
+
+        $this->client->request('POST', '/plan', ['goal' => 'income', 'direction' => 'neutral', 'targetDelta' => '']);
+        self::assertResponseRedirects('/');
+        $crawler = $this->client->followRedirect();
+        self::assertSame('income', $crawler->filter('.coach-plan select[name="goal"] option[selected]')->attr('value'));
+        self::assertSame('0.16', $crawler->filter('.coach-plan input[name="targetDelta"]')->attr('placeholder'));
+
+        $this->client->request('POST', '/plan', ['goal' => 'income', 'direction' => 'neutral', 'targetDelta' => '0.9']);
+        self::assertResponseStatusCodeSame(422);
+    }
+
+    public function testHistoricalGameHidesTheStockUntilItEnds(): void
+    {
+        $this->startGame(['market' => 'historical', 'startingPrice' => '']);
+        $this->client->request('POST', '/advance', ['mode' => 'week']);
+        $active = (string) $this->client->request('GET', '/')->html();
+        self::assertSelectorNotExists('.notice-reveal');
+        self::assertSelectorTextContains('.log-list', 'a real stock and period');
+
+        $this->client->request('POST', '/end');
+        self::assertResponseRedirects('/');
+        $crawler = $this->client->followRedirect();
+
+        self::assertSelectorTextContains('.notice-info', 'The game is over after 5 trading days');
+        self::assertSelectorNotExists('.tape-actions [formaction="/end"]');
+        $name = $crawler->filter('.reveal-name')->getNode(0)->firstChild->textContent;
+        $symbol = $crawler->filter('.reveal-symbol')->text();
+        self::assertContains(trim($name), \App\History\Universe::SYMBOLS);
+        self::assertStringNotContainsString(trim($name), $active);
+        self::assertStringNotContainsString('('.$symbol.')', $active);
+        $dates = json_decode((string) $crawler->filter('[data-chart-kind-value="price"]')->attr('data-chart-data-value'), true)['dates'];
+        self::assertLessThan('2010', end($dates), 'the price chart shows the real dates');
+        self::assertStringNotContainsString(end($dates), $active);
+    }
+
+    public function testHistoricalGameReportsAFailedDownload(): void
+    {
+        HistoryResponses::$fail = true;
+
+        $this->client->request('POST', '/new', ['market' => 'historical', 'startingCash' => '100000', 'seed' => '7']);
+
+        self::assertResponseStatusCodeSame(422);
+        self::assertSelectorTextContains('.setup-error', 'Could not download the data');
+        self::assertSelectorExists('select[name="market"] option[value="historical"][selected]');
+    }
+
+    /**
+     * @param array<string, string> $overrides
+     */
+    private function startGame(array $overrides = []): void
+    {
+        $this->client->request('POST', '/new', $overrides + [
+            'startingCash' => '100000',
+            'startingPrice' => '100',
+            'commissionPerContract' => '0.65',
+            'commissionPerShare' => '0',
+            'gameLength' => '',
+            'volatility' => 'medium',
+            'riskFreeRate' => '4',
+            'dividendYield' => '1',
+            'spread' => 'normal',
+            'earnings' => '1',
+            'cashInterest' => '1',
+            'seed' => '7',
+        ]);
+        self::assertResponseRedirects('/');
+    }
+
+    /**
+     * @param array<string, mixed> $payload
+     *
+     * @return array<string, mixed>
+     */
+    private function json(string $url, array $payload): array
+    {
+        $this->client->jsonRequest('POST', $url, $payload);
+        self::assertResponseIsSuccessful(sprintf('%s: %s', $url, $this->client->getResponse()->getContent()));
+
+        return json_decode($this->client->getResponse()->getContent(), true);
+    }
+}

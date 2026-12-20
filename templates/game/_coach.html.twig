@@ -1,0 +1,61 @@
+<section class="sheet coach" aria-labelledby="coach-title" data-controller="coach">
+    <header class="coach-head">
+        <h2 id="coach-title" class="sheet-title">Coach</h2>
+        <span class="flag flag-{{ coach.flag.value }}">{{ coach.flag.label }}</span>
+        <form class="coach-plan" method="post" action="{{ path('app_plan') }}">
+            <label>Goal
+                <select name="goal" data-action="coach#goalChanged">
+                    {% for goal in goals %}
+                        <option value="{{ goal.value }}" data-delta="{{ goal.targetDelta|number_format(2) }}" {{ goal == game.goal ? 'selected' }}>{{ goal.label }}</option>
+                    {% endfor %}
+                </select>
+            </label>
+            <label>Direction
+                <select name="direction">
+                    {% for direction in directions %}
+                        <option value="{{ direction.value }}" {{ direction == game.direction ? 'selected' }}>{{ direction.label }}</option>
+                    {% endfor %}
+                </select>
+            </label>
+            <label>Target delta
+                <input type="number" name="targetDelta" value="{{ game.targetDelta }}" min="0.05" max="0.5" step="0.01" placeholder="{{ game.goal.targetDelta|number_format(2) }}" data-coach-target="delta">
+            </label>
+            <button type="submit" class="btn btn-quiet">Save plan</button>
+        </form>
+    </header>
+    <p class="coach-lede">Rules of thumb for selling premium: open at about 45 days, take profit at 50%, manage at 21 days, roll for a credit and never for a debit. A suggestion fills the order ticket; nothing trades until you send it.</p>
+
+    <div class="advice-list">
+        {% for item in coach.items %}
+            <article class="advice advice-{{ item.flag.value }}">
+                <header class="advice-head">
+                    <span class="flag flag-{{ item.flag.value }}">{{ item.flag.label }}</span>
+                    <h3 class="advice-title">{{ item.title }}</h3>
+                </header>
+                <ul class="advice-reasons">
+                    {% for reason in item.reasons %}<li>{{ reason }}</li>{% endfor %}
+                </ul>
+                {% if item.metrics %}
+                    <dl class="advice-metrics">
+                        {% for label, value in item.metrics %}<div><dt>{{ label }}</dt><dd>{{ value }}</dd></div>{% endfor %}
+                    </dl>
+                {% endif %}
+                {% if item.suggestions %}
+                    <ul class="advice-actions">
+                        {% for suggestion in item.suggestions %}
+                            <li>
+                                <span class="stance stance-{{ suggestion.stance.value }}">{{ suggestion.stance.label }}</span>
+                                {% if suggestion.legs %}
+                                    <button type="button" class="link" data-action="coach#load" data-legs="{{ suggestion.legs|json_encode }}">{{ suggestion.text }}</button>
+                                    {% if suggestion.netPrice is not null %}<span class="sub">({{ suggestion.netPrice|abs|money(0) }} {{ suggestion.netPrice >= 0 ? 'credit' : 'debit' }})</span>{% endif %}
+                                {% else %}
+                                    <span>{{ suggestion.text }}</span>
+                                {% endif %}
+                            </li>
+                        {% endfor %}
+                    </ul>
+                {% endif %}
+            </article>
+        {% endfor %}
+    </div>
+</section>

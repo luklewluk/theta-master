@@ -1,0 +1,73 @@
+<section class="sheet ticket" aria-labelledby="ticket-title"
+         data-controller="ticket"
+         data-ticket-analyze-url-value="{{ path('api_analyze') }}"
+         data-ticket-order-url-value="{{ path('api_order') }}"
+         data-ticket-strategy-url-value="{{ path('api_strategy') }}"
+         data-ticket-expiries-value="{{ ticketExpiries|json_encode }}"
+         data-ticket-ticker-value="{{ game.ticker }}"
+         data-ticket-spot-value="{{ market.spot }}"
+         data-ticket-active-value="{{ game.isActive ? 'true' : 'false' }}"
+         data-action="ticket:add@window->ticket#add ticket:load@window->ticket#load ticket:move@window->ticket#move chain:ready@window->ticket#broadcast">
+    <div class="ticket-head">
+        <h2 id="ticket-title" class="sheet-title">Order ticket</h2>
+        <button type="button" class="link" data-action="ticket#clear" data-ticket-target="clear" hidden>Clear</button>
+    </div>
+
+    <details class="builder" data-ticket-target="builder">
+        <summary>Build from a strategy</summary>
+        <div class="builder-grid">
+            <label class="span-2">Strategy
+                <select data-ticket-target="strategy" data-action="ticket#strategyChanged">
+                    {% for group, items in strategies %}
+                        <optgroup label="{{ group }}">
+                            {% for item in items %}
+                                <option value="{{ item.value }}" data-back-expiry="{{ item.backExpiry ? '1' : '0' }}" {{ item.value == 'iron_condor' ? 'selected' }}>{{ item.label }}</option>
+                            {% endfor %}
+                        </optgroup>
+                    {% endfor %}
+                </select>
+            </label>
+            <label>Expiry
+                <select data-ticket-target="frontExpiry" data-action="ticket#expiryChanged">
+                    {% for expiry in expiries %}
+                        <option value="{{ expiry.date }}" {{ expiry.date == selectedExpiry.date ? 'selected' }}>{{ expiry.label }} ({{ expiry.dte }}d)</option>
+                    {% endfor %}
+                </select>
+            </label>
+            <label data-ticket-target="backExpiryField" hidden>Back expiry
+                <select data-ticket-target="backExpiry">
+                    {% for expiry in expiries %}
+                        <option value="{{ expiry.date }}">{{ expiry.label }} ({{ expiry.dte }}d)</option>
+                    {% endfor %}
+                </select>
+            </label>
+            <label>Center strike
+                <select data-ticket-target="center"></select>
+            </label>
+            <label>Width (strikes)
+                <input type="number" min="1" max="20" value="2" data-ticket-target="width">
+            </label>
+            <label>Quantity
+                <input type="number" min="1" max="1000" value="1" data-ticket-target="quantity">
+            </label>
+            <button type="button" class="btn btn-quiet span-2" data-action="ticket#build">Put legs in the ticket</button>
+        </div>
+    </details>
+
+    <div class="legs" data-ticket-target="legs"></div>
+    <p class="ticket-empty" data-ticket-target="empty">Click a bid or an ask in the chain, build a strategy, or roll a position.</p>
+    <div class="add-legs">
+        <button type="button" class="link" data-action="ticket#addOption">Add option leg</button>
+        <button type="button" class="link" data-action="ticket#addStock">Add stock leg</button>
+    </div>
+
+    <div class="ticket-result" data-ticket-target="result" hidden>
+        <dl class="ticket-figures" data-ticket-target="figures"></dl>
+        <div class="chart chart-payoff" data-ticket-target="chart"></div>
+        <label class="check"><input type="checkbox" data-ticket-target="withPortfolio" data-action="ticket#analyze"> Show the order together with my positions</label>
+        <dl class="ticket-greeks" data-ticket-target="greeks"></dl>
+    </div>
+
+    <p class="ticket-error" data-ticket-target="error" role="alert" hidden></p>
+    <button type="button" class="btn btn-send" data-ticket-target="submit" data-action="ticket#submit" disabled>Send order</button>
+</section>

@@ -1,0 +1,78 @@
+<?php
+
+namespace App\Coach;
+
+use App\Game\PositionView;
+use App\Pricing\OptionRight;
+
+/**
+ * Positions that are managed together: the options of one expiry, a time spread, or shares with the calls or puts they cover.
+ */
+final readonly class Trade
+{
+    /**
+     * @param list<PositionView> $options
+     */
+    public function __construct(
+        public string $label,
+        public array $options,
+        public ?PositionView $shares,
+        /** The front expiry. */
+        public ?\DateTimeImmutable $expiry,
+        public int $dte,
+        /** Cash received when the options were opened: positive is a credit. */
+        public float $openCash,
+        /** Cash of closing the options now at the bid and ask. */
+        public float $closeCash,
+        /** Worst loss at expiry for defined risk, null for undefined risk. */
+        public ?float $maxLoss,
+        public bool $undefinedRisk,
+        public bool $timeSpread,
+    ) {
+    }
+
+    public function isCredit(): bool
+    {
+        return $this->openCash > 0;
+    }
+
+    public function pnl(): float
+    {
+        return $this->openCash + $this->closeCash;
+    }
+
+    /** P&L as a fraction of the credit received, or of the debit paid. */
+    public function profitPct(): ?float
+    {
+        return abs($this->openCash) > 0.005 ? $this->pnl() / abs($this->openCash) : null;
+    }
+
+    /**
+     * @return list<PositionView>
+     */
+    public function shorts(?OptionRight $right = null): array
+    {
+        return array_values(array_filter($this->options, static fn (PositionView $view): bool => $view->position->quantity < 0 && (null === $right || $view->position->contract->right === $right)));
+    }
+
+    /**
+     * @return list<PositionView>
+     */
+    public function longs(?OptionRight $right = null): array
+    {
+        return array_values(array_filter($this->options, static fn (PositionView $view): bool => $view->position->quantity > 0 && (null === $right || $view->position->contract->right === $right)));
+    }
+
+    /**
+     * @return list<string>
+     */
+    public function keys(): array
+    {
+        $keys = array_map(static fn (PositionView $view): string => $view->position->contract->key(), $this->options);
+        if (null !== $this->shares) {
+            $keys[] = $this->shares->position->contract->key();
+        }
+
+        return $keys;
+    }
+}

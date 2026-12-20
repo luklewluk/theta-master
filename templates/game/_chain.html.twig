@@ -1,0 +1,87 @@
+{% set optional = {
+    mid: ['Mid', 2], gamma: ['Gamma', 4], theta: ['Theta', 3], vega: ['Vega', 3], rho: ['Rho', 3], psi: ['Psi', 3],
+    lambda: ['Lambda', 1], vanna: ['Vanna', 4], charm: ['Charm', 4], vomma: ['Vomma', 4], veta: ['Veta', 4],
+    speed: ['Speed', 5], zomma: ['Zomma', 5], color: ['Color', 5], ultima: ['Ultima', 5]
+} %}
+{% set defaults = ['gamma', 'theta', 'vega'] %}
+<section class="sheet chain" data-controller="chain" data-chain-defaults-value="{{ defaults|json_encode }}" data-action="ticket:legs@window->chain#showLegs" aria-labelledby="chain-title">
+    <div class="chain-head">
+        <h2 id="chain-title" class="sheet-title">Option chain</h2>
+        <details class="columns">
+            <summary>Columns</summary>
+            <div class="columns-menu">
+                {% for key, column in optional %}
+                    <label><input type="checkbox" value="{{ key }}" data-chain-target="column" data-action="chain#toggle"> {{ column[0] }}</label>
+                {% endfor %}
+            </div>
+        </details>
+    </div>
+
+    <nav class="expiries" aria-label="Expiries">
+        {% for expiry in expiries %}
+            <a href="{{ path('app_dashboard', {expiry: expiry.date}) }}" data-turbo-frame="chain"
+               class="expiry {{ expiry.monthly ? 'expiry-monthly' }}" {{ expiry.date == selectedExpiry.date ? 'aria-current="true"' }}>
+                <span class="expiry-date">{{ expiry.label }}</span>
+                <span class="expiry-dte">{{ expiry.dte }}d</span>
+            </a>
+        {% endfor %}
+    </nav>
+
+    <div class="chain-summary">
+        <dl class="chain-facts">
+            <div><dt>Expiry</dt><dd>{{ selectedExpiry.date|date('D j M Y') }}{{ selectedExpiry.monthly ? ', monthly' }}</dd></div>
+            <div><dt>Days</dt><dd>{{ selectedExpiry.dte }}</dd></div>
+            <div><dt>ATM vol</dt><dd>{{ selectedExpiry.atmVol|vol }}</dd></div>
+            <div><dt>Expected move</dt><dd>±{{ selectedExpiry.expectedMove|num }} <span class="sub">{{ (selectedExpiry.expectedMove / market.spot)|pct }}</span></dd></div>
+            <div><dt>Forward</dt><dd>{{ charts.smile.forward|num }}</dd></div>
+        </dl>
+        <div class="chart chart-smile" data-controller="chart" data-chart-kind-value="smile" data-chart-data-value="{{ charts.smile|json_encode }}"></div>
+    </div>
+
+    <p class="chain-hint">Click a bid to sell, an ask to buy. Drag a leg to another strike, or hold Shift to move all legs. Shaded cells are in the money. A number next to a price is your open position.</p>
+
+    <div class="chain-sides" aria-hidden="true"><span>Calls</span><span>Puts</span></div>
+    <div class="chain-scroll" data-chain-target="scroll">
+        <table class="chain-table" data-chain-target="table" data-expiry="{{ selectedExpiry.date }}">
+            <thead>
+                <tr>
+                    {% for key, column in optional|reverse %}<th class="c-{{ key }}">{{ column[0] }}</th>{% endfor %}
+                    <th>Delta</th><th>IV</th><th>Bid</th><th>Ask</th>
+                    <th class="strike-col">Strike</th>
+                    <th>Bid</th><th>Ask</th><th>IV</th><th>Delta</th>
+                    {% for key, column in optional %}<th class="c-{{ key }}">{{ column[0] }}</th>{% endfor %}
+                </tr>
+            </thead>
+            <tbody>
+                {% set spotShown = false %}
+                {% for row in chain %}
+                    {% if not spotShown and row.strike > market.spot %}
+                        {% set spotShown = true %}
+                        <tr class="spot-row"><td colspan="{{ 9 + 2 * optional|length }}"><span>{{ game.ticker }} {{ market.spot|num }}</span></td></tr>
+                    {% endif %}
+                    {% set call = row.call %}
+                    {% set put = row.put %}
+                    {% set callHeld = game.portfolio.quantity(call.contract.key) %}
+                    {% set putHeld = game.portfolio.quantity(put.contract.key) %}
+                    <tr data-strike="{{ row.strike|strike }}">
+                        {% for key, column in optional|reverse %}
+                            <td class="c-{{ key }} {{ call.intrinsic > 0 ? 'itm' }}">{{ key == 'mid' ? call.mid|num(2) : attribute(call.greeks, key)|num(column[1]) }}</td>
+                        {% endfor %}
+                        <td class="{{ call.intrinsic > 0 ? 'itm' }}">{{ call.greeks.delta|num(2) }}</td>
+                        <td class="{{ call.intrinsic > 0 ? 'itm' }}">{{ call.iv|vol }}</td>
+                        <td class="quote quote-bid {{ call.intrinsic > 0 ? 'itm' }}"><button type="button" data-action="chain#trade" data-contract="{{ call.contract.key }}" data-quantity="-1" aria-label="Sell {{ call.contract.label(game.ticker) }} at {{ call.bid|num }}">{{ call.bid|num }}</button></td>
+                        <td class="quote quote-ask {{ call.intrinsic > 0 ? 'itm' }}"><button type="button" data-action="chain#trade" data-contract="{{ call.contract.key }}" data-quantity="1" aria-label="Buy {{ call.contract.label(game.ticker) }} at {{ call.ask|num }}">{{ call.ask|num }}</button>{% if callHeld %}<span class="held tone-{{ callHeld|tone }}">{{ callHeld|signed(0) }}</span>{% endif %}</td>
+                        <th scope="row" class="strike-col">{{ row.strike|strike }}</th>
+                        <td class="quote quote-bid {{ put.intrinsic > 0 ? 'itm' }}">{% if putHeld %}<span class="held tone-{{ putHeld|tone }}">{{ putHeld|signed(0) }}</span>{% endif %}<button type="button" data-action="chain#trade" data-contract="{{ put.contract.key }}" data-quantity="-1" aria-label="Sell {{ put.contract.label(game.ticker) }} at {{ put.bid|num }}">{{ put.bid|num }}</button></td>
+                        <td class="quote quote-ask {{ put.intrinsic > 0 ? 'itm' }}"><button type="button" data-action="chain#trade" data-contract="{{ put.contract.key }}" data-quantity="1" aria-label="Buy {{ put.contract.label(game.ticker) }} at {{ put.ask|num }}">{{ put.ask|num }}</button></td>
+                        <td class="{{ put.intrinsic > 0 ? 'itm' }}">{{ put.iv|vol }}</td>
+                        <td class="{{ put.intrinsic > 0 ? 'itm' }}">{{ put.greeks.delta|num(2) }}</td>
+                        {% for key, column in optional %}
+                            <td class="c-{{ key }} {{ put.intrinsic > 0 ? 'itm' }}">{{ key == 'mid' ? put.mid|num(2) : attribute(put.greeks, key)|num(column[1]) }}</td>
+                        {% endfor %}
+                    </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</section>

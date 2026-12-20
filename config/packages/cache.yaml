@@ -17,3 +17,15 @@
     # Namespaced pools use the above "app" backend by default
     #pools:
         #my.dedicated.cache: null
+
+cache:
+    pools:
+        # Downloaded market data for historical games.
+        cache.history:
+            default_lifetime: 604800
+
+when@test:
+    cache:
+        pools:
+            cache.history:
+                adapter: cache.adapter.array

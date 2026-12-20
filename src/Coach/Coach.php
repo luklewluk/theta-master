@@ -1,0 +1,827 @@
+<?php
+
+namespace App\Coach;
+
+use App\Game\Direction;
+use App\Game\Game;
+use App\Game\PortfolioRisk;
+use App\Game\PositionView;
+use App\Game\TradingGoal;
+use App\Market\MarketSnapshot;
+use App\Market\TradingCalendar;
+use App\Pricing\OptionRight;
+use App\Trading\Contract;
+use App\Trading\MarginCalculator;
+use App\Trading\OrderLeg;
+use App\Trading\Position;
+use App\Trading\StrategyBuilder;
+
+/**
+ * Trade management advice, following the mechanics tastytrade teaches for selling premium:
+ * open at about 45 DTE, take profit at 50%, manage at 21 DTE, roll for a credit and never for
+ * a debit, and size buying power usage by implied volatility.
+ */
+final class Coach
+{
+    public const int ENTRY_DTE = 45;
+    public const int MANAGE_DTE = 21;
+    public const int EXPIRY_DTE = 5;
+    public const float PROFIT_TARGET = 0.50;
+    /** Straddles, iron butterflies and calendars move less before they are worth taking. */
+    public const float SHORT_PROFIT_TARGET = 0.25;
+    public const float LOSS_MULTIPLE = 2.0;
+    public const float TESTED_DELTA = 0.40;
+    public const float THETA_GUIDE_LOW = 0.001;
+    public const float THETA_GUIDE_HIGH = 0.003;
+    public const float THETA_MAX = 0.005;
+    /** Margin of one undefined-risk idea, as a fraction of net liq. */
+    public const float UNDEFINED_SIZE = 0.05;
+    /** Worst loss of one defined-risk idea, as a fraction of net liq. */
+    public const float DEFINED_SIZE = 0.03;
+    public const float WING = 0.05;
+    public const float WIDE_WING = 0.10;
+    public const float IDEA_IV_RANK = 0.30;
+
+    private readonly float $target;
+    private readonly \DateTimeImmutable $entryExpiry;
+
+    private function __construct(
+        private readonly Game $game,
+        private readonly MarketSnapshot $market,
+        private readonly float $netLiq,
+        private readonly float $margin,
+    ) {
+        $this->target = $game->targetDelta();
+        $this->entryExpiry = StrikeFinder::expiryNear($market, self::ENTRY_DTE);
+    }
+
+    /**
+     * @param list<PositionView> $views
+     */
+    public static function review(Game $game, MarketSnapshot $market, array $views, float $netLiq, float $margin): CoachReport
+    {
+        $coach = new self($game, $market, $netLiq, $margin);
+        $trades = TradeGrouper::group($views, $market);
+
+        $items = [$coach->portfolio($trades, $views)];
+        foreach ($trades as $trade) {
+            $items[] = $coach->trade($trade);
+        }
+        $ideas = $coach->ideas($views);
+        if (null !== $ideas) {
+            $items[] = $ideas;
+        }
+
+        return new CoachReport($items);
+    }
+
+    /**
+     * Buying power usage allowed for the IV rank. The original rule scales with the VIX; with one stock, its IV rank stands in.
+     */
+    public static function usageLimit(float $ivRank): float
+    {
+        return match (true) {
+            $ivRank < 0.25 => 0.25,
+            $ivRank < 0.50 => 0.35,
+            default => 0.50,
+        };
+    }
+
+    // Portfolio
+
+    /**
+     * @param list<Trade>        $trades
+     * @param list<PositionView> $views
+     */
+    private function portfolio(array $trades, array $views): Advice
+    {
+        $totals = PortfolioRisk::totals($views);
+        $ivRank = $this->game->history->ivRank();
+        $limit = self::usageLimit($ivRank);
+        $usage = $this->usage();
+        $deltaPct = $this->deltaPct($views);
+        [$low, $high] = $this->band();
+        $thetaPct = $this->netLiq > 0 ? $totals->theta / $this->netLiq : 0.0;
+
+        $findings = [];
+        if (null !== $this->game->marginCallDay || $this->netLiq - $this->margin < 0) {
+            $findings[] = [Flag::Red, 'Margin call: the requirement is above net liquidation. Reduce risk before the next close.', $this->closeLargest($trades)];
+        } elseif ($usage > $limit) {
+            $findings[] = [
+                $usage > $limit + 0.15 ? Flag::Red : Flag::Yellow,
+                \sprintf('Buying power usage is %s, above the %s limit for an IV rank of %d.', self::pct($usage), self::pct($limit), round($ivRank * 100)),
+                $this->closeLargest($trades),
+            ];
+        }
+        if ($deltaPct < $low || $deltaPct > $high) {
+            $width = $high - $low;
+            $findings[] = [
+                $deltaPct < $low - $width || $deltaPct > $high + $width ? Flag::Red : Flag::Yellow,
+                \sprintf('Delta is %s of net liq, outside the %s band (%s to %s).', self::pct($deltaPct, true), strtolower($this->game->direction->label()), self::pct($low, true), self::pct($high, true)),
+                $this->rebalance($trades, $views, $deltaPct),
+            ];
+        }
+        if ($thetaPct > self::THETA_MAX) {
+            $findings[] = [Flag::Yellow, \sprintf('Theta is %s of net liq a day: too much short gamma for the account.', self::pct($thetaPct, decimals: 2)), $this->closeLargest($trades)];
+        }
+        if ([] === $findings) {
+            $findings[] = [Flag::Green, 'Buying power, delta and theta fit the plan.', []];
+        }
+
+        return $this->advice('Portfolio', $findings, [
+            'Buying power used' => \sprintf('%s of %s', self::pct($usage), self::pct($limit)),
+            'Delta' => \sprintf('%s of net liq (%s to %s)', self::pct($deltaPct, true), self::pct($low, true), self::pct($high, true)),
+            'Theta' => \sprintf('%s a day (guide %s to %s)', self::pct($thetaPct, decimals: 2), self::pct(self::THETA_GUIDE_LOW, decimals: 1), self::pct(self::THETA_GUIDE_HIGH, decimals: 1)),
+            'IV rank' => (string) round($ivRank * 100),
+        ]);
+    }
+
+    /**
+     * @param list<Trade> $trades
+     *
+     * @return list<Suggestion>
+     */
+    private function closeLargest(array $trades): array
+    {
+        $margins = [];
+        foreach ($trades as $i => $trade) {
+            if ([] !== $trade->options) {
+                $margins[$i] = MarginCalculator::requirement(array_map(static fn (PositionView $view): Position => $view->position, $trade->options), $this->market);
+            }
+        }
+        arsort($margins);
+        $largest = array_slice(array_keys($margins), 0, 2);
+        if ([] === $largest) {
+            return [];
+        }
+
+        $suggestions = [Suggestion::order(Stance::Neutral, \sprintf('Close the %s, which uses the most buying power', $this->name($trades[$largest[0]])), $this->closeLegs($trades[$largest[0]]), $this->market)];
+        if (isset($largest[1])) {
+            $suggestions[] = Suggestion::order(Stance::Defensive, \sprintf('Close the %s and the %s', $this->name($trades[$largest[0]]), $this->name($trades[$largest[1]])), array_merge($this->closeLegs($trades[$largest[0]]), $this->closeLegs($trades[$largest[1]])), $this->market);
+        }
+
+        return $suggestions;
+    }
+
+    /**
+     * @param list<Trade>        $trades
+     * @param list<PositionView> $views
+     *
+     * @return list<Suggestion>
+     */
+    private function rebalance(array $trades, array $views, float $deltaPct): array
+    {
+        [$low, $high] = $this->band();
+        $spot = $this->market->spot();
+        $suggestions = [];
+
+        // Too long: sell calls closer; too short: sell puts closer. Only naked shorts of a two-sided trade.
+        $right = $deltaPct > $high ? OptionRight::Call : OptionRight::Put;
+        foreach ($trades as $trade) {
+            if ([] !== $trade->shorts(OptionRight::Call) && [] !== $trade->shorts(OptionRight::Put) && [] === $trade->longs()) {
+                $other = $trade->shorts(OptionRight::Call === $right ? OptionRight::Put : OptionRight::Call)[0];
+                $legs = $this->moveShorts($trade->shorts($right), $trade->expiry, min(abs($other->quote->greeks->delta), 0.50));
+                if (null !== $legs) {
+                    $suggestions[] = Suggestion::order(Stance::Aggressive, \sprintf('Roll the %s side of the %s closer, to the delta of the other side', OptionRight::Call === $right ? 'call' : 'put', strtolower($trade->label)), $legs, $this->market);
+                }
+                break;
+            }
+        }
+
+        $edge = $deltaPct > $high ? $high : $low;
+        foreach ([[Stance::Neutral, $edge, 'back to the band edge'], [Stance::Defensive, ($low + $high) / 2, 'to the middle of the band']] as [$stance, $goal, $text]) {
+            $shares = (int) round(($goal - $deltaPct) * $this->netLiq / $spot);
+            if (0 !== $shares) {
+                $suggestions[] = Suggestion::order($stance, \sprintf('%s %d shares to bring delta %s', $shares > 0 ? 'Buy' : 'Sell', abs($shares), $text), [new OrderLeg(Contract::stock(), $shares)], $this->market);
+            }
+        }
+
+        return $suggestions;
+    }
+
+    // Trades
+
+    private function trade(Trade $trade): Advice
+    {
+        if ([] === $trade->options) {
+            $findings = $this->shares($trade);
+        } elseif ($trade->isCredit()) {
+            $findings = $this->credit($trade);
+        } else {
+            $findings = $this->debit($trade);
+        }
+
+        $metrics = [];
+        if ([] !== $trade->options) {
+            $metrics['P&L'] = \sprintf('%s (%s of the %s)', self::money($trade->pnl(), true), self::pct($trade->profitPct() ?? 0.0, true), $trade->isCredit() ? 'credit' : 'debit');
+            $metrics['DTE'] = (string) $trade->dte;
+            $shorts = $trade->shorts();
+            if ([] !== $shorts) {
+                $metrics['Short deltas'] = implode(', ', array_map(static fn (PositionView $view): string => number_format(abs($view->quote->greeks->delta), 2), $shorts));
+            }
+            $metrics['Max loss'] = null === $trade->maxLoss ? ($trade->undefinedRisk ? 'Undefined' : '–') : self::money($trade->maxLoss);
+        } else {
+            $metrics['P&L'] = self::money($trade->shares->unrealizedPnl, true);
+        }
+
+        return $this->advice($this->title($trade), $findings, $metrics, $trade->keys());
+    }
+
+    /**
+     * @return list<array{Flag, string, list<Suggestion>}>
+     */
+    private function credit(Trade $trade): array
+    {
+        $findings = [];
+        $dte = $trade->dte;
+        $profit = $trade->profitPct() ?? 0.0;
+        $itm = array_values(array_filter($trade->shorts(), static fn (PositionView $view): bool => $view->quote->intrinsic > 0));
+        $tested = $this->tested($trade);
+        $profitTarget = \in_array($trade->label, ['Short straddle', 'Iron butterfly'], true) ? self::SHORT_PROFIT_TARGET : self::PROFIT_TARGET;
+
+        if ([] !== $itm && $dte <= self::EXPIRY_DTE) {
+            $puts = [] === array_filter($itm, static fn (PositionView $view): bool => OptionRight::Call === $view->position->contract->right);
+            $calls = [] === array_filter($itm, static fn (PositionView $view): bool => OptionRight::Put === $view->position->contract->right);
+            $strike = Contract::formatStrike($itm[0]->position->contract->strike);
+            if (TradingGoal::Acquire === $this->game->goal && $puts) {
+                $findings[] = [Flag::Yellow, \sprintf('Assignment is likely: you would buy %d shares at $%s, as planned.', $this->contracts($itm) * Contract::MULTIPLIER, $strike), array_filter([
+                    $this->roll(Stance::Aggressive, $trade, $itm, 1, 0, 'Keep collecting premium: roll out to %s, same strike'),
+                    new Suggestion(Stance::Neutral, 'Let it be assigned and own the shares'),
+                    $this->close(Stance::Defensive, $trade),
+                ])];
+            } elseif ($calls && null !== $trade->shares) {
+                $findings[] = [Flag::Yellow, \sprintf('The shares will likely be called away at $%s.', $strike), array_filter([
+                    $this->roll(Stance::Aggressive, $trade, $itm, $this->shiftTo($trade->expiry, $this->entryExpiry), 2, 'Keep the shares: roll up two strikes and out to %s'),
+                    $this->roll(Stance::Neutral, $trade, $itm, $this->shiftTo($trade->expiry, $this->entryExpiry), 0, 'Roll out to %s, same strike'),
+                    new Suggestion(Stance::Defensive, 'Let the shares go at the strike'),
+                ])];
+            } else {
+                $findings[] = [Flag::Red, \sprintf('%s is in the money with %d days left: assignment and pin risk.', $this->legName($itm[0]), $dte), array_filter([
+                    $this->roll(Stance::Aggressive, $trade, $trade->options, 1, 0, 'Roll out to %s, same strikes'),
+                    $this->roll(Stance::Neutral, $trade, $trade->options, $this->shiftTo($trade->expiry, $this->entryExpiry), 0, 'Roll out to %s (about 45 DTE), same strikes'),
+                    $this->close(Stance::Defensive, $trade),
+                ])];
+            }
+        } elseif ([] !== $tested && $dte <= self::MANAGE_DTE) {
+            $findings[] = [Flag::Red, \sprintf('%s is tested (%.2fΔ) inside 21 days: gamma risk grows quickly.', $this->legName($tested[0]), abs($tested[0]->quote->greeks->delta)), array_filter([
+                $this->rollAndRecenter($trade, $tested),
+                $this->roll(Stance::Neutral, $trade, $trade->options, $this->shiftTo($trade->expiry, $this->entryExpiry), 0, 'Roll out to %s (about 45 DTE), same strikes'),
+                $this->close(Stance::Defensive, $trade),
+            ])];
+        }
+
+        if ($trade->undefinedRisk && $trade->pnl() <= -self::LOSS_MULTIPLE * $trade->openCash) {
+            $findings[] = [Flag::Red, \sprintf('The loss is %s the credit received.', self::multiple(-$trade->pnl() / $trade->openCash)), array_filter([
+                $this->roll(Stance::Aggressive, $trade, $trade->options, $this->shiftTo($trade->expiry, $this->entryExpiry), 0, 'Roll out to %s (about 45 DTE) for more time'),
+                [] === $tested ? null : $this->close(Stance::Neutral, $trade, $tested[0]->position->contract->right, 'Close the tested side'),
+                $this->close(Stance::Defensive, $trade),
+            ])];
+        }
+
+        if ([] !== $tested && $dte > self::MANAGE_DTE) {
+            $untested = $this->untested($trade, $tested);
+            // Halfway to the tested side: more credit and less delta, without turning the trade into a straddle.
+            $closer = max($this->target + 0.05, abs($tested[0]->quote->greeks->delta) / 2);
+            $findings[] = [Flag::Yellow, \sprintf('%s is tested (%.2fΔ).', $this->legName($tested[0]), abs($tested[0]->quote->greeks->delta)), array_filter([
+                null === $untested
+                    ? new Suggestion(Stance::Aggressive, 'Hold: time is still on your side')
+                    : $this->order(Stance::Aggressive, \sprintf('Roll the untested %s %s to %.2fΔ for more credit', OptionRight::Put === $untested[0]->position->contract->right ? 'put' : 'call', OptionRight::Put === $untested[0]->position->contract->right ? 'up' : 'down', $closer), $this->moveShorts($untested, $trade->expiry, $closer)),
+                $this->roll(Stance::Neutral, $trade, $trade->options, $this->shiftTo($trade->expiry, $this->entryExpiry), 0, 'Roll out to %s for a credit, same strikes'),
+                $this->close(Stance::Defensive, $trade, $tested[0]->position->contract->right, 'Close the tested side'),
+            ])];
+        }
+
+        if (!$trade->undefinedRisk && null !== $trade->maxLoss && $trade->maxLoss > 0 && -$trade->pnl() >= 0.5 * $trade->maxLoss) {
+            $findings[] = [Flag::Yellow, \sprintf('The loss is %s of the max loss.', self::pct(-$trade->pnl() / $trade->maxLoss)), array_filter([
+                new Suggestion(Stance::Aggressive, 'Hold to expiry: the risk is defined'),
+                $this->roll(Stance::Neutral, $trade, $trade->options, $this->shiftTo($trade->expiry, $this->entryExpiry), 0, 'Roll out to %s for a credit, same strikes'),
+                $this->close(Stance::Defensive, $trade),
+            ])];
+        }
+
+        $earnings = $this->game->market->nextEarnings;
+        if ($trade->undefinedRisk && null !== $earnings && $earnings->date <= $trade->expiry) {
+            $findings[] = [Flag::Yellow, \sprintf('Earnings on %s, before expiry: expect a gap.', $earnings->date->format('M j')), array_filter([
+                new Suggestion(Stance::Aggressive, 'Hold: implied vol falls after the report'),
+                $this->order(Stance::Neutral, 'Buy wings 5% out to define the risk', $this->wings($trade)),
+                $this->close(Stance::Defensive, $trade),
+            ])];
+        }
+
+        if ([] === $tested && $dte <= self::MANAGE_DTE && $profit < $profitTarget) {
+            $findings[] = [Flag::Yellow, \sprintf('%d days left: gamma now grows faster than theta.', $dte), array_filter([
+                new Suggestion(Stance::Aggressive, 'Hold to expiry'),
+                $this->roll(Stance::Neutral, $trade, $trade->options, $this->shiftTo($trade->expiry, $this->entryExpiry), 0, 'Roll out to %s (about 45 DTE), same strikes'),
+                $this->close(Stance::Defensive, $trade),
+            ])];
+        }
+
+        if ($profit >= $profitTarget) {
+            $findings[] = [Flag::Yellow, \sprintf('%s of the max profit is in: take it and free the buying power.', self::pct($profit)), array_filter([
+                $this->order(Stance::Aggressive, \sprintf('Close and reopen at %s, shorts at %.2fΔ', $this->entryExpiry->format('M j'), $this->target), $this->reopen($trade)),
+                $this->close(Stance::Neutral, $trade),
+            ])];
+        }
+
+        if ([] === $findings) {
+            $deltas = array_map(static fn (PositionView $view): string => number_format(abs($view->quote->greeks->delta), 2).'Δ', $trade->shorts());
+            $findings[] = [Flag::Green, \sprintf('%s of the max profit so far, %d DTE, %s at %s.', self::pct($profit, true), $dte, \count($deltas) > 1 ? 'shorts' : 'short', self::join($deltas)), []];
+        }
+
+        return $findings;
+    }
+
+    /**
+     * @return list<array{Flag, string, list<Suggestion>}>
+     */
+    private function debit(Trade $trade): array
+    {
+        $findings = [];
+        $profit = $trade->profitPct() ?? 0.0;
+        $target = $trade->timeSpread ? self::SHORT_PROFIT_TARGET : self::PROFIT_TARGET;
+
+        if ($trade->timeSpread && $trade->dte <= self::EXPIRY_DTE && [] !== $trade->shorts()) {
+            $findings[] = [Flag::Red, \sprintf('The short front leg expires in %d days.', $trade->dte), array_filter([
+                $this->roll(Stance::Aggressive, $trade, $trade->shorts(), 1, 0, 'Roll the front leg out to %s'),
+                $this->close(Stance::Defensive, $trade),
+            ])];
+        }
+        if ($profit >= $target) {
+            $findings[] = [Flag::Yellow, \sprintf('The trade made %s of the debit: consider taking it.', self::pct($profit)), array_filter([
+                new Suggestion(Stance::Aggressive, 'Let it run'),
+                $this->close(Stance::Neutral, $trade),
+            ])];
+        } elseif ($trade->dte <= self::MANAGE_DTE && $profit <= -0.5) {
+            $findings[] = [Flag::Yellow, \sprintf('Half the debit is lost with %d days left, and time decay speeds up.', $trade->dte), array_filter([
+                new Suggestion(Stance::Aggressive, 'Hold for a move'),
+                $this->close(Stance::Neutral, $trade),
+            ])];
+        }
+        if ([] === $findings) {
+            $findings[] = [Flag::Green, \sprintf('%s of the debit so far, %d DTE.', self::pct($profit, true), $trade->dte), []];
+        }
+
+        return $findings;
+    }
+
+    /**
+     * @return list<array{Flag, string, list<Suggestion>}>
+     */
+    private function shares(Trade $trade): array
+    {
+        $position = $trade->shares->position;
+        $long = $position->quantity > 0;
+        $lots = intdiv(abs($position->quantity), Contract::MULTIPLIER);
+        $right = $long ? OptionRight::Call : OptionRight::Put;
+        $what = $long ? 'covered call' : 'covered put';
+        if (0 === $lots) {
+            return [[Flag::Green, \sprintf('Fewer than 100 shares: too few for a %s.', $what), []]];
+        }
+
+        if ($long && TradingGoal::Acquire === $this->game->goal) {
+            return [[Flag::Green, \sprintf('You hold %d shares, as planned.', $position->quantity), array_filter([
+                $this->order(Stance::Neutral, 'Optional: sell a 0.16Δ call above your cost basis, to earn while you hold', $this->coveringLegs($position, $lots, 0.16)),
+            ])]];
+        }
+
+        $protection = $long ? OptionRight::Put : OptionRight::Call;
+        $collar = $this->coveringLegs($position, $lots, $this->target);
+        if (null !== $collar) {
+            $collar[] = new OrderLeg(Contract::option($protection, StrikeFinder::byDelta($this->market, $protection, $this->entryExpiry, 0.20), $this->entryExpiry), $lots);
+        }
+
+        return [[Flag::Yellow, \sprintf('%d shares without a %s: sell one %s your cost basis of $%s.', abs($position->quantity), $long ? 'call' : 'put', $long ? 'above' : 'below', number_format($position->averagePrice, 2)), array_filter([
+            $this->order(Stance::Aggressive, \sprintf('Sell %d %s at %.2fΔ: more premium, more likely to be assigned', $lots, $long ? 'calls' : 'puts', min($this->target + 0.10, 0.50)), $this->coveringLegs($position, $lots, min($this->target + 0.10, 0.50))),
+            $this->order(Stance::Neutral, \sprintf('Sell %d %s at %.2fΔ', $lots, $long ? 'calls' : 'puts', $this->target), $this->coveringLegs($position, $lots, $this->target)),
+            $this->order(Stance::Defensive, \sprintf('Collar: sell the %.2fΔ %s and buy a 0.20Δ %s', $this->target, $long ? 'call' : 'put', $long ? 'put' : 'call'), $collar),
+        ])]];
+    }
+
+    // New trades
+
+    /**
+     * @param list<PositionView> $views
+     */
+    private function ideas(array $views): ?Advice
+    {
+        $ivRank = $this->game->history->ivRank();
+        $limit = self::usageLimit($ivRank);
+        $usage = $this->usage();
+        if (!$this->game->isActive() || $usage > $limit - 0.10) {
+            return null;
+        }
+
+        [$low, $high] = $this->band();
+        $deltaPct = $this->deltaPct($views);
+        $goal = $this->game->goal;
+        $delta = $this->target;
+        $side = match (true) {
+            TradingGoal::Acquire === $goal => OptionRight::Put,
+            $deltaPct > $high => OptionRight::Call,
+            $deltaPct < $low => OptionRight::Put,
+            Direction::Bullish === $this->game->direction => OptionRight::Put,
+            Direction::Bearish === $this->game->direction => OptionRight::Call,
+            default => null,
+        };
+        if (TradingGoal::Acquire === $goal && Direction::Bearish === $this->game->direction) {
+            $delta = max($delta - 0.15, 0.10);
+        }
+
+        $expiry = $this->entryExpiry;
+        $rich = $ivRank >= self::IDEA_IV_RANK;
+        $suggestions = [];
+        if (null === $side) {
+            if ($rich) {
+                $suggestions[] = $this->idea(Stance::Aggressive, \sprintf('Short strangle at %.2fΔ', $delta), [$this->short(OptionRight::Put, $delta), $this->short(OptionRight::Call, $delta)], false);
+                $suggestions[] = $this->idea(Stance::Neutral, \sprintf('Iron condor, shorts at %.2fΔ, wings 10%% out', $delta), $this->condor($delta, self::WIDE_WING), true);
+            }
+            $suggestions[] = $this->idea(Stance::Defensive, \sprintf('Iron condor, shorts at %.2fΔ, wings 5%% out, half size', $delta), $this->condor($delta, self::WING), true, 0.5);
+        } else {
+            $name = OptionRight::Put === $side ? 'put' : 'call';
+            if ($rich) {
+                $aggressive = min($delta + 0.10, 0.50);
+                $suggestions[] = $this->idea(Stance::Aggressive, \sprintf('Short %s at %.2fΔ', $name, $aggressive), [$this->short($side, $aggressive)], false);
+                $cashSecured = TradingGoal::Acquire === $goal && OptionRight::Put === $side;
+                $suggestions[] = $this->idea(Stance::Neutral, \sprintf('%s at %.2fΔ', $cashSecured ? 'Cash-secured put' : 'Short '.$name, $delta), [$this->short($side, $delta)], false, cashSecured: $cashSecured);
+            }
+            $short = $this->short($side, $delta);
+            $wing = new OrderLeg(Contract::option($side, StrikeFinder::nearest($this->market, $expiry, $short->contract->strike + (OptionRight::Put === $side ? -1 : 1) * self::WING * $this->market->spot()), $expiry), 1);
+            $suggestions[] = $this->idea(Stance::Defensive, \sprintf('%s credit spread, short at %.2fΔ, wing 5%% out', ucfirst($name), $delta), [$short, $wing], true);
+        }
+
+        $suggestions = array_values(array_filter($suggestions));
+        if ([] === $suggestions) {
+            return null;
+        }
+        $reason = $rich
+            ? \sprintf('Buying power is free (%s used) and IV rank is %d: premium is rich.', self::pct($usage), round($ivRank * 100))
+            : \sprintf('IV rank is %d: premium is cheap, and waiting is fine. If you trade, keep the risk defined.', round($ivRank * 100));
+
+        return new Advice($rich ? Flag::Yellow : Flag::Green, \sprintf('New trade ideas, %s (%d DTE)', $expiry->format('M j'), TradingCalendar::calendarDays($this->market->state->date, $expiry)), [$reason], [], $suggestions);
+    }
+
+    /**
+     * Sizes one unit of a new trade and returns it as a suggestion, or null when not even one unit fits.
+     *
+     * @param list<OrderLeg> $unit
+     */
+    private function idea(Stance $stance, string $text, array $unit, bool $defined, float $fraction = 1.0, bool $cashSecured = false): ?Suggestion
+    {
+        $unitMargin = MarginCalculator::requirement(array_map(static fn (OrderLeg $leg): Position => new Position($leg->contract, $leg->quantity, 0.0, 0), $unit), $this->market);
+        if ($unitMargin <= 0) {
+            return null;
+        }
+        if ($defined) {
+            $unitLoss = TradeGrouper::maxLoss(array_map(static fn (OrderLeg $leg): array => [$leg->contract, $leg->quantity], $unit), Suggestion::price($unit, $this->market));
+            $quantity = $unitLoss > 0 ? (int) floor(self::DEFINED_SIZE * $this->netLiq / $unitLoss) : 1;
+        } else {
+            $quantity = (int) floor(self::UNDEFINED_SIZE * $this->netLiq / $unitMargin);
+        }
+        $quantity = max(1, (int) floor(max(1, $quantity) * $fraction));
+        $quantity = min($quantity, (int) floor(($this->netLiq - $this->margin) / $unitMargin));
+        if ($cashSecured) {
+            $quantity = min($quantity, (int) floor($this->game->portfolio->cash / ($unit[0]->contract->strike * Contract::MULTIPLIER)));
+        }
+        if ($quantity < 1) {
+            return null;
+        }
+
+        $legs = array_map(static fn (OrderLeg $leg): OrderLeg => new OrderLeg($leg->contract, $leg->quantity * $quantity), $unit);
+
+        return Suggestion::order($stance, \sprintf('%d × %s', $quantity, lcfirst($text)), $legs, $this->market);
+    }
+
+    private function short(OptionRight $right, float $delta): OrderLeg
+    {
+        return new OrderLeg(Contract::option($right, StrikeFinder::byDelta($this->market, $right, $this->entryExpiry, $delta), $this->entryExpiry), -1);
+    }
+
+    /**
+     * @return list<OrderLeg>
+     */
+    private function condor(float $delta, float $wing): array
+    {
+        $put = $this->short(OptionRight::Put, $delta);
+        $call = $this->short(OptionRight::Call, $delta);
+        $width = $wing * $this->market->spot();
+
+        return [
+            new OrderLeg(Contract::option(OptionRight::Put, StrikeFinder::nearest($this->market, $this->entryExpiry, $put->contract->strike - $width), $this->entryExpiry), 1),
+            $put,
+            $call,
+            new OrderLeg(Contract::option(OptionRight::Call, StrikeFinder::nearest($this->market, $this->entryExpiry, $call->contract->strike + $width), $this->entryExpiry), 1),
+        ];
+    }
+
+    // Orders
+
+    private function close(Stance $stance, Trade $trade, ?OptionRight $right = null, ?string $text = null): Suggestion
+    {
+        $legs = $this->closeLegs($trade, $right);
+        $what = null === $trade->shares || [] === $trade->options ? 'Close' : (OptionRight::Put === ($right ?? $trade->options[0]->position->contract->right) ? 'Buy back the put' : 'Buy back the call');
+
+        return Suggestion::order($stance, $text ?? $what, $legs, $this->market);
+    }
+
+    /**
+     * @return list<OrderLeg>
+     */
+    private function closeLegs(Trade $trade, ?OptionRight $right = null): array
+    {
+        $views = [] === $trade->options ? [$trade->shares] : $trade->options;
+        $legs = [];
+        foreach ($views as $view) {
+            if (null === $right || $view->position->contract->right === $right) {
+                $legs[] = new OrderLeg($view->position->contract, -$view->position->quantity);
+            }
+        }
+
+        return $legs;
+    }
+
+    /**
+     * Rolls positions $shift listed expiries out and $strikes strike steps (up for calls, down for puts), only for a credit.
+     * $text holds a %s for the new expiry.
+     *
+     * @param list<PositionView> $views
+     */
+    private function roll(Stance $stance, Trade $trade, array $views, int $shift, int $strikes, string $text): ?Suggestion
+    {
+        $legs = [];
+        foreach ($views as $view) {
+            $contract = $view->position->contract;
+            $step = OptionRight::Call === $contract->right ? $strikes : -$strikes;
+            $legs = array_merge($legs, StrategyBuilder::roll($this->game->portfolio, $this->market, [$contract->key()], max(1, $shift), $step));
+        }
+        if ([] === $legs || Suggestion::price($legs, $this->market) <= 0) {
+            return null;
+        }
+
+        return Suggestion::order($stance, \sprintf($text, $legs[1]->contract->expiry->format('M j')), $legs, $this->market);
+    }
+
+    /**
+     * Rolls a two-sided trade out to about 45 DTE: the tested side keeps its strike, the untested side moves to the target delta.
+     *
+     * @param list<PositionView> $tested
+     */
+    private function rollAndRecenter(Trade $trade, array $tested): ?Suggestion
+    {
+        $untested = $this->untested($trade, $tested);
+        if (null === $untested || $this->entryExpiry <= $trade->expiry) {
+            return null;
+        }
+        $legs = $this->closeLegs($trade);
+        foreach ($tested as $view) {
+            $legs[] = new OrderLeg(Contract::option($view->position->contract->right, StrikeFinder::nearest($this->market, $this->entryExpiry, $view->position->contract->strike), $this->entryExpiry), $view->position->quantity);
+        }
+        foreach ($untested as $view) {
+            $right = $view->position->contract->right;
+            $legs[] = new OrderLeg(Contract::option($right, StrikeFinder::byDelta($this->market, $right, $this->entryExpiry, $this->target), $this->entryExpiry), $view->position->quantity);
+        }
+        if (Suggestion::price($legs, $this->market) <= 0) {
+            return null;
+        }
+
+        return Suggestion::order(Stance::Aggressive, \sprintf('Roll out to %s, and move the untested side to %.2fΔ', $this->entryExpiry->format('M j'), $this->target), $legs, $this->market);
+    }
+
+    /**
+     * Closes and reopens the same structure at the entry expiry, shorts at the target delta and wings at the same distance.
+     *
+     * @return list<OrderLeg>|null
+     */
+    private function reopen(Trade $trade): ?array
+    {
+        if ($trade->timeSpread || $this->entryExpiry <= $this->market->state->date) {
+            return null;
+        }
+        $legs = $this->closeLegs($trade);
+        $shortStrikes = [];
+        foreach ($trade->shorts() as $view) {
+            $right = $view->position->contract->right;
+            $shortStrikes[$right->value] ??= [$view->position->contract->strike, StrikeFinder::byDelta($this->market, $right, $this->entryExpiry, $this->target)];
+            $legs[] = new OrderLeg(Contract::option($right, $shortStrikes[$right->value][1], $this->entryExpiry), $view->position->quantity);
+        }
+        foreach ($trade->longs() as $view) {
+            $contract = $view->position->contract;
+            $strike = isset($shortStrikes[$contract->right->value])
+                ? $shortStrikes[$contract->right->value][1] + $contract->strike - $shortStrikes[$contract->right->value][0]
+                : $contract->strike;
+            $legs[] = new OrderLeg(Contract::option($contract->right, StrikeFinder::nearest($this->market, $this->entryExpiry, $strike), $this->entryExpiry), $view->position->quantity);
+        }
+
+        return $legs;
+    }
+
+    /**
+     * Moves short options to the strike with the given delta, in the same expiry.
+     *
+     * @param list<PositionView> $shorts
+     *
+     * @return list<OrderLeg>|null
+     */
+    private function moveShorts(array $shorts, \DateTimeImmutable $expiry, float $delta): ?array
+    {
+        $legs = [];
+        foreach ($shorts as $view) {
+            $contract = $view->position->contract;
+            $strike = StrikeFinder::byDelta($this->market, $contract->right, $expiry, $delta);
+            if (abs($strike - $contract->strike) < 0.005) {
+                continue;
+            }
+            $legs[] = new OrderLeg($contract, -$view->position->quantity);
+            $legs[] = new OrderLeg(Contract::option($contract->right, $strike, $expiry), $view->position->quantity);
+        }
+
+        return [] === $legs ? null : $legs;
+    }
+
+    /**
+     * Long options 5% beyond each naked short, which turns the trade into spreads.
+     *
+     * @return list<OrderLeg>|null
+     */
+    private function wings(Trade $trade): ?array
+    {
+        $legs = [];
+        foreach ($trade->shorts() as $view) {
+            $contract = $view->position->contract;
+            if ([] !== $trade->longs($contract->right)) {
+                continue;
+            }
+            $offset = (OptionRight::Put === $contract->right ? -1 : 1) * self::WING * $this->market->spot();
+            $legs[] = new OrderLeg(Contract::option($contract->right, StrikeFinder::nearest($this->market, $contract->expiry, $contract->strike + $offset), $contract->expiry), -$view->position->quantity);
+        }
+
+        return [] === $legs ? null : $legs;
+    }
+
+    /**
+     * Sells options against shares at the entry expiry, never on the wrong side of the cost basis.
+     *
+     * @return list<OrderLeg>|null
+     */
+    private function coveringLegs(Position $shares, int $lots, float $delta): ?array
+    {
+        $right = $shares->quantity > 0 ? OptionRight::Call : OptionRight::Put;
+        $strike = StrikeFinder::byDelta($this->market, $right, $this->entryExpiry, $delta);
+        $strikes = $this->market->strikes($this->entryExpiry);
+        if (OptionRight::Call === $right && $strike < $shares->averagePrice) {
+            $above = array_filter($strikes, static fn (float $s): bool => $s >= $shares->averagePrice);
+            $strike = [] === $above ? end($strikes) : min($above);
+        } elseif (OptionRight::Put === $right && $strike > $shares->averagePrice) {
+            $below = array_filter($strikes, static fn (float $s): bool => $s <= $shares->averagePrice);
+            $strike = [] === $below ? $strikes[0] : max($below);
+        }
+
+        return [new OrderLeg(Contract::option($right, $strike, $this->entryExpiry), -$lots)];
+    }
+
+    /**
+     * @param list<OrderLeg>|null $legs
+     */
+    private function order(Stance $stance, string $text, ?array $legs): ?Suggestion
+    {
+        return null === $legs ? null : Suggestion::order($stance, $text, $legs, $this->market);
+    }
+
+    // Helpers
+
+    /**
+     * @param list<array{Flag, string, list<Suggestion|null>}> $findings
+     * @param array<string, string>                            $metrics
+     * @param list<string>                                     $contracts
+     */
+    private function advice(string $title, array $findings, array $metrics, array $contracts = []): Advice
+    {
+        $flag = Flag::worst(...array_column($findings, 0));
+        $suggestions = [];
+        foreach ($findings as [$findingFlag, , $found]) {
+            if ($findingFlag === $flag) {
+                $suggestions = array_values(array_filter($found));
+                break;
+            }
+        }
+
+        return new Advice($flag, $title, array_column($findings, 1), $metrics, $suggestions, $contracts);
+    }
+
+    /**
+     * @return list<PositionView>
+     */
+    private function tested(Trade $trade): array
+    {
+        $threshold = max(self::TESTED_DELTA, $this->target + 0.15);
+        // Calls covered by shares (puts by short shares) are not at risk when the stock moves through them.
+        $covered = match (true) {
+            null === $trade->shares => null,
+            $trade->shares->position->quantity > 0 => OptionRight::Call,
+            default => OptionRight::Put,
+        };
+
+        return array_values(array_filter($trade->shorts(), static fn (PositionView $view): bool => $view->position->contract->right !== $covered
+            && ($view->quote->intrinsic > 0 || abs($view->quote->greeks->delta) >= $threshold)));
+    }
+
+    /**
+     * The naked shorts on the other side of a two-sided trade, or null when the trade is one-sided or has wings.
+     *
+     * @param list<PositionView> $tested
+     *
+     * @return list<PositionView>|null
+     */
+    private function untested(Trade $trade, array $tested): ?array
+    {
+        if ([] !== $trade->longs() || null !== $trade->shares) {
+            return null;
+        }
+        $testedRight = $tested[0]->position->contract->right;
+        $other = $trade->shorts(OptionRight::Put === $testedRight ? OptionRight::Call : OptionRight::Put);
+
+        return [] === $other ? null : $other;
+    }
+
+    /** Listed expiries between two dates, at least 1. */
+    private function shiftTo(\DateTimeImmutable $from, \DateTimeImmutable $to): int
+    {
+        $expiries = array_map(static fn (\DateTimeImmutable $date): string => $date->format('Y-m-d'), $this->market->expiries());
+        $fromIndex = array_search($from->format('Y-m-d'), $expiries, true);
+        $toIndex = array_search($to->format('Y-m-d'), $expiries, true);
+
+        return false === $fromIndex || false === $toIndex ? 1 : max(1, $toIndex - $fromIndex);
+    }
+
+    private function usage(): float
+    {
+        return $this->netLiq > 0 ? $this->margin / $this->netLiq : 1.0;
+    }
+
+    /**
+     * @param list<PositionView> $views
+     */
+    private function deltaPct(array $views): float
+    {
+        return $this->netLiq > 0 ? PortfolioRisk::totals($views)->delta * $this->market->spot() / $this->netLiq : 0.0;
+    }
+
+    /** @return array{float, float} */
+    private function band(): array
+    {
+        return $this->game->direction->deltaBand($this->game->goal);
+    }
+
+    /** @param list<PositionView> $views */
+    private function contracts(array $views): int
+    {
+        return array_sum(array_map(static fn (PositionView $view): int => abs($view->position->quantity), $views));
+    }
+
+    private function title(Trade $trade): string
+    {
+        if ([] === $trade->options) {
+            return \sprintf('%d shares at $%s', $trade->shares->position->quantity, number_format($trade->shares->position->averagePrice, 2));
+        }
+
+        return \sprintf('%s, %s, %d DTE', $trade->label, $trade->expiry->format('M j'), $trade->dte);
+    }
+
+    private function name(Trade $trade): string
+    {
+        return [] === $trade->options ? 'shares' : \sprintf('%s %s', $trade->expiry->format('M j'), strtolower($trade->label));
+    }
+
+    private function legName(PositionView $view): string
+    {
+        $contract = $view->position->contract;
+
+        return \sprintf('The short %s %s', Contract::formatStrike($contract->strike), OptionRight::Put === $contract->right ? 'put' : 'call');
+    }
+
+    private static function pct(float $value, bool $signed = false, int $decimals = 0): string
+    {
+        $text = number_format(abs($value) * 100, $decimals).'%';
+
+        return $signed ? ($value < 0 ? '−' : '+').$text : ($value < 0 ? '−'.$text : $text);
+    }
+
+    private static function money(float $value, bool $signed = false): string
+    {
+        $text = '$'.number_format(abs($value), 0);
+
+        return $signed ? ($value < 0 ? '−' : '+').$text : $text;
+    }
+
+    /** @param list<string> $items */
+    private static function join(array $items): string
+    {
+        $last = array_pop($items);
+
+        return [] === $items ? (string) $last : implode(', ', $items).' and '.$last;
+    }
+
+    private static function multiple(float $value): string
+    {
+        return number_format($value, 1).'×';
+    }
+}

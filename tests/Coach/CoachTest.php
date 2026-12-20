@@ -1,0 +1,271 @@
+<?php
+
+namespace App\Tests\Coach;
+
+use App\Coach\Advice;
+use App\Coach\Coach;
+use App\Coach\CoachReport;
+use App\Coach\Flag;
+use App\Coach\Stance;
+use App\Coach\StrikeFinder;
+use App\Coach\Suggestion;
+use App\Coach\TradeGrouper;
+use App\Game\Direction;
+use App\Game\Game;
+use App\Game\TradingGoal;
+use App\Pricing\OptionRight;
+use App\Tests\Support\CoachFixture;
+use App\Trading\Contract;
+use App\Trading\MarginCalculator;
+use App\Trading\Position;
+use PHPUnit\Framework\TestCase;
+
+final class CoachTest extends TestCase
+{
+    public function testAnUntestedShortPutOnTrackIsGreen(): void
+    {
+        $game = CoachFixture::game();
+        $this->sellAtProfit($game, $this->putAtDelta($game, 0.16, 45), 1, 0.10);
+
+        $trade = $this->review($game)->items[1];
+
+        self::assertSame(Flag::Green, $trade->flag);
+        self::assertStringStartsWith('+10% of the max profit so far, ', $trade->reasons[0]);
+        self::assertSame([], $trade->suggestions);
+    }
+
+    public function testHalfTheProfitSuggestsClosing(): void
+    {
+        $game = CoachFixture::game();
+        $put = $this->putAtDelta($game, 0.16, 45);
+        $this->sellAtProfit($game, $put, 1, 0.55);
+
+        $trade = $this->review($game)->items[1];
+
+        self::assertSame(Flag::Yellow, $trade->flag);
+        self::assertSame([['contract' => $put->key(), 'quantity' => 1]], $this->stance($trade, Stance::Neutral)->legs);
+        $reopen = $this->stance($trade, Stance::Aggressive)->legs;
+        self::assertSame(['contract' => $put->key(), 'quantity' => 1], $reopen[0]);
+        self::assertSame(-1, $reopen[1]['quantity']);
+        self::assertEquals(StrikeFinder::expiryNear($game->snapshot(), Coach::ENTRY_DTE), Contract::fromKey($reopen[1]['contract'])->expiry);
+    }
+
+    public function testATestedPutInside21DaysIsRedAndRollsForACredit(): void
+    {
+        $game = CoachFixture::game();
+        $put = CoachFixture::option($game, OptionRight::Put, 105, 15);
+        CoachFixture::open($game, $put, -1);
+
+        $trade = $this->review($game)->items[1];
+        $roll = $this->stance($trade, Stance::Neutral);
+
+        self::assertSame(Flag::Red, $trade->flag);
+        self::assertGreaterThan(0, $roll->netPrice);
+        self::assertSame($put->key(), $roll->legs[0]['contract']);
+        self::assertGreaterThan($put->expiry, Contract::fromKey($roll->legs[1]['contract'])->expiry);
+        self::assertSame('Close', $this->stance($trade, Stance::Defensive)->text);
+    }
+
+    public function testNoRollIsOfferedWithoutACredit(): void
+    {
+        $game = CoachFixture::game();
+        CoachFixture::open($game, CoachFixture::option($game, OptionRight::Put, 150, 15), -1, 52.0);
+
+        $trade = $this->review($game)->items[1];
+
+        self::assertSame(Flag::Red, $trade->flag);
+        self::assertSame([Stance::Defensive], array_map(static fn (Suggestion $s): Stance => $s->stance, $trade->suggestions));
+    }
+
+    public function testAssignmentIsWelcomeWhenTheGoalIsTheStock(): void
+    {
+        $income = CoachFixture::game();
+        $acquire = CoachFixture::game(TradingGoal::Acquire);
+        foreach ([$income, $acquire] as $game) {
+            CoachFixture::open($game, CoachFixture::option($game, OptionRight::Put, 105, 4), -1);
+        }
+
+        self::assertSame(Flag::Red, $this->review($income)->items[1]->flag);
+        $trade = $this->review($acquire)->items[1];
+        self::assertSame(Flag::Yellow, $trade->flag);
+        self::assertStringContainsString('you would buy 100 shares at $105, as planned', $trade->reasons[0]);
+    }
+
+    public function testATestedStrangleRollsTheUntestedSideCloser(): void
+    {
+        $game = CoachFixture::game();
+        CoachFixture::open($game, $this->putAtDelta($game, 0.16, 30), -1);
+        $call = Contract::option(OptionRight::Call, StrikeFinder::byDelta($game->snapshot(), OptionRight::Call, CoachFixture::expiry($game, 30), 0.45), CoachFixture::expiry($game, 30));
+        CoachFixture::open($game, $call, -1);
+
+        $trade = $this->review($game)->items[1];
+
+        self::assertSame(Flag::Yellow, $trade->flag);
+        self::assertStringStartsWith('Roll the untested put up', $this->stance($trade, Stance::Aggressive)->text);
+        self::assertSame('Close the tested side', $this->stance($trade, Stance::Defensive)->text);
+    }
+
+    public function testSharesWithoutACallDependOnTheGoal(): void
+    {
+        $income = CoachFixture::game();
+        $acquire = CoachFixture::game(TradingGoal::Acquire, Direction::Bullish);
+        foreach ([$income, $acquire] as $game) {
+            CoachFixture::open($game, Contract::stock(), 200, 100.0);
+        }
+
+        $sell = $this->review($income)->items[1];
+        self::assertSame(Flag::Yellow, $sell->flag);
+        $call = $this->stance($sell, Stance::Neutral)->legs[0];
+        self::assertSame(-2, $call['quantity']);
+        self::assertGreaterThanOrEqual(100.0, Contract::fromKey($call['contract'])->strike, 'never below the cost basis');
+        self::assertSame(Flag::Green, $this->review($acquire)->items[1]->flag);
+    }
+
+    public function testBuyingPowerUsageAboveTheLimit(): void
+    {
+        $game = CoachFixture::game(ivRank: 0.4);
+
+        self::assertSame(Flag::Green, $this->review($game, margin: 30_000)->items[0]->flag);
+        self::assertSame(Flag::Yellow, $this->review($game, margin: 40_000)->items[0]->flag);
+        self::assertSame(Flag::Red, $this->review($game, margin: 55_000)->items[0]->flag);
+    }
+
+    public function testAShortPutIsNotDeltaNeutral(): void
+    {
+        $neutral = CoachFixture::game();
+        $bullish = CoachFixture::game(direction: Direction::Bullish);
+        foreach ([$neutral, $bullish] as $game) {
+            CoachFixture::open($game, $this->putAtDelta($game, 0.16, 45), -10);
+        }
+
+        $portfolio = $this->review($neutral)->items[0];
+        self::assertSame(Flag::Yellow, $portfolio->flag);
+        self::assertStringContainsString('outside the neutral band', $portfolio->reasons[0]);
+        self::assertSame('Sell', explode(' ', $this->stance($portfolio, Stance::Neutral)->text)[0], 'sell shares to cut the long delta');
+        self::assertSame(Flag::Green, $this->review($bullish)->items[0]->flag);
+    }
+
+    public function testIdeasFollowTheDirection(): void
+    {
+        $neutral = $this->ideas(CoachFixture::game());
+        $strangle = $this->stance($neutral, Stance::Aggressive)->legs;
+        self::assertSame(['P', 'C'], array_map(static fn (array $leg): string => Contract::fromKey($leg['contract'])->right->value, $strangle));
+        self::assertEqualsWithDelta(0.0, $this->delta(CoachFixture::game(), $strangle) / \count($strangle), 0.06, 'two-sided: net delta near zero');
+
+        foreach ($this->ideas(CoachFixture::game(direction: Direction::Bullish))->suggestions as $suggestion) {
+            self::assertSame(['P'], $this->rights($suggestion));
+        }
+        foreach ($this->ideas(CoachFixture::game(direction: Direction::Bearish))->suggestions as $suggestion) {
+            self::assertSame(['C'], $this->rights($suggestion));
+        }
+
+        $buy = $this->stance($this->ideas(CoachFixture::game(TradingGoal::Acquire, Direction::Bullish)), Stance::Neutral);
+        $buyLower = $this->stance($this->ideas(CoachFixture::game(TradingGoal::Acquire, Direction::Bearish)), Stance::Neutral);
+        self::assertSame(['P'], $this->rights($buyLower));
+        self::assertLessThan(Contract::fromKey($buy->legs[0]['contract'])->strike, Contract::fromKey($buyLower->legs[0]['contract'])->strike);
+        self::assertStringContainsString('cash-secured put', $buy->text);
+    }
+
+    public function testIdeasSellAtTheTargetDelta(): void
+    {
+        $game = CoachFixture::game(direction: Direction::Bullish);
+        $preset = $this->stance($this->ideas($game), Stance::Neutral)->legs[0];
+        $game->targetDelta = 0.25;
+        $custom = $this->stance($this->ideas($game), Stance::Neutral)->legs[0];
+
+        self::assertEqualsWithDelta(0.16, abs($this->delta($game, [$preset]) / $preset['quantity']), 0.05);
+        self::assertEqualsWithDelta(0.25, abs($this->delta($game, [$custom]) / $custom['quantity']), 0.05);
+    }
+
+    public function testIdeasAreSizedWithinTheCaps(): void
+    {
+        $game = CoachFixture::game();
+        $ideas = $this->ideas($game);
+        $market = $game->snapshot();
+
+        $strangle = $this->stance($ideas, Stance::Aggressive);
+        $unit = $this->positions($strangle, 1 / abs($strangle->legs[0]['quantity']));
+        self::assertLessThanOrEqual(Coach::UNDEFINED_SIZE * 100_000, MarginCalculator::requirement($this->positions($strangle), $market));
+        self::assertGreaterThan(Coach::UNDEFINED_SIZE * 100_000, MarginCalculator::requirement($this->positions($strangle, 1 + 1 / abs($strangle->legs[0]['quantity'])), $market), 'one more would break the cap');
+        self::assertNotEmpty($unit);
+
+        $condor = $this->stance($ideas, Stance::Neutral);
+        $legs = array_map(static fn (array $leg): array => [Contract::fromKey($leg['contract']), $leg['quantity']], $condor->legs);
+        self::assertLessThanOrEqual(Coach::DEFINED_SIZE * 100_000, TradeGrouper::maxLoss($legs, $condor->netPrice));
+    }
+
+    public function testNoIdeasWhenBuyingPowerIsUsed(): void
+    {
+        $game = CoachFixture::game();
+
+        $report = $this->review($game, margin: 45_000);
+
+        self::assertSame(['Portfolio'], array_map(static fn (Advice $advice): string => $advice->title, $report->items));
+    }
+
+    private function review(Game $game, ?float $margin = null): CoachReport
+    {
+        $market = $game->snapshot();
+
+        return Coach::review($game, $market, CoachFixture::views($game), $game->portfolio->netLiquidation($market), $margin ?? MarginCalculator::requirement($game->portfolio->positions, $market));
+    }
+
+    private function ideas(Game $game): Advice
+    {
+        $items = $this->review($game)->items;
+        $ideas = end($items);
+        self::assertStringStartsWith('New trade ideas', $ideas->title);
+
+        return $ideas;
+    }
+
+    private function stance(Advice $advice, Stance $stance): Suggestion
+    {
+        foreach ($advice->suggestions as $suggestion) {
+            if ($suggestion->stance === $stance) {
+                return $suggestion;
+            }
+        }
+        self::fail(\sprintf('No %s suggestion in "%s": %s', $stance->value, $advice->title, implode(' / ', array_map(static fn (Suggestion $s): string => $s->stance->value.': '.$s->text, $advice->suggestions))));
+    }
+
+    private function putAtDelta(Game $game, float $delta, int $days): Contract
+    {
+        $expiry = CoachFixture::expiry($game, $days);
+
+        return Contract::option(OptionRight::Put, StrikeFinder::byDelta($game->snapshot(), OptionRight::Put, $expiry, $delta), $expiry);
+    }
+
+    /**
+     * Sells at the price where buying back at today's ask locks in the given share of the credit.
+     */
+    private function sellAtProfit(Game $game, Contract $contract, int $contracts, float $profit): void
+    {
+        CoachFixture::open($game, $contract, -$contracts, $game->snapshot()->quote($contract)->ask / (1 - $profit));
+    }
+
+    /**
+     * @param list<array{contract: string, quantity: int}> $legs
+     */
+    private function delta(Game $game, array $legs): float
+    {
+        $delta = 0.0;
+        foreach ($legs as $leg) {
+            $delta += $leg['quantity'] * $game->snapshot()->quote(Contract::fromKey($leg['contract']))->greeks->delta;
+        }
+
+        return $delta;
+    }
+
+    /** @return list<string> */
+    private function rights(Suggestion $suggestion): array
+    {
+        return array_values(array_unique(array_map(static fn (array $leg): string => Contract::fromKey($leg['contract'])->right->value, $suggestion->legs)));
+    }
+
+    /** @return list<Position> */
+    private function positions(Suggestion $suggestion, float $scale = 1.0): array
+    {
+        return array_map(static fn (array $leg): Position => new Position(Contract::fromKey($leg['contract']), (int) round($leg['quantity'] * $scale), 0.0, 0), $suggestion->legs);
+    }
+}

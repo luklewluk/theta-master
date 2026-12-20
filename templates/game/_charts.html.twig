@@ -1,0 +1,40 @@
+<section class="sheet charts" data-controller="tabs">
+    <div class="tabs" role="tablist" aria-label="Charts">
+        <button type="button" role="tab" class="tab" data-tabs-target="tab" data-action="tabs#select" aria-selected="true" aria-controls="chart-price">Price and volatility</button>
+        <button type="button" role="tab" class="tab" data-tabs-target="tab" data-action="tabs#select" aria-selected="false" aria-controls="chart-term">Term structure</button>
+        <button type="button" role="tab" class="tab" data-tabs-target="tab" data-action="tabs#select" aria-selected="false" aria-controls="chart-risk">Portfolio risk</button>
+        <button type="button" role="tab" class="tab" data-tabs-target="tab" data-action="tabs#select" aria-selected="false" aria-controls="chart-account">Account</button>
+    </div>
+
+    <div id="chart-price" role="tabpanel" class="tabpanel" data-tabs-target="panel">
+        <div class="chart chart-tall" data-controller="chart" data-chart-kind-value="price" data-chart-data-value="{{ charts.price|json_encode }}"></div>
+    </div>
+
+    <div id="chart-term" role="tabpanel" class="tabpanel" data-tabs-target="panel" hidden>
+        <div class="chart chart-tall" data-controller="chart" data-chart-kind-value="term" data-chart-data-value="{{ charts.term|json_encode }}"></div>
+        <p class="chart-note">ATM implied vol by days to expiry. Rising to the right is contango, falling is backwardation. Earnings lift the expiries just after the report.</p>
+    </div>
+
+    <div id="chart-risk" role="tabpanel" class="tabpanel" data-tabs-target="panel" hidden
+         data-controller="risk" data-risk-url-value="{{ path('api_analyze') }}" data-risk-max-days-value="{{ charts.risk.maxDays }}">
+        {% if game.portfolio.positions is empty %}
+            <p class="empty">No open positions. The P&amp;L curve of your portfolio appears here once you trade.</p>
+        {% else %}
+            <div class="risk-controls">
+                <label>Days forward <output data-risk-target="daysLabel">0</output>
+                    <input type="range" min="0" max="{{ charts.risk.maxDays }}" value="0" step="1" data-risk-target="days" data-action="input->risk#update">
+                </label>
+                <label>IV change, vol points <output data-risk-target="volLabel">0</output>
+                    <input type="range" min="-20" max="30" value="0" step="1" data-risk-target="vol" data-action="input->risk#update">
+                </label>
+            </div>
+            <div class="chart chart-tall" data-risk-target="chart"></div>
+            <p class="chart-note">P&amp;L from today's marks, assuming each option keeps its implied vol plus the IV change.</p>
+            <p class="chart-stats" data-risk-target="stats"></p>
+        {% endif %}
+    </div>
+
+    <div id="chart-account" role="tabpanel" class="tabpanel" data-tabs-target="panel" hidden>
+        <div class="chart chart-tall" data-controller="chart" data-chart-kind-value="account" data-chart-data-value="{{ charts.equity|json_encode }}"></div>
+    </div>
+</section>
