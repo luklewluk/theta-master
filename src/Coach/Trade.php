@@ -43,10 +43,13 @@ final readonly class Trade
         return $this->openCash + $this->closeCash;
     }
 
-    /** What a credit trade can make: the credit, or more for a ratio spread, whose best case is the stock at its short strike. */
+    /**
+     * What a credit trade can make: its max profit at expiry when it is known and positive, otherwise the credit.
+     * A ratio spread can make more than its credit, an inverted strangle less.
+     */
     public function maxGain(): float
     {
-        return max($this->openCash, $this->maxProfit ?? 0.0);
+        return null !== $this->maxProfit && $this->maxProfit > 0.005 ? $this->maxProfit : $this->openCash;
     }
 
     /** P&L as a fraction of the debit paid, or of what a credit trade can make. */
@@ -64,7 +67,7 @@ final readonly class Trade
     {
         return match (true) {
             !$this->isCredit() => 'debit',
-            $this->maxGain() > $this->openCash + 0.005 => 'max profit',
+            abs($this->maxGain() - $this->openCash) > 0.005 => 'max profit',
             default => 'credit',
         };
     }

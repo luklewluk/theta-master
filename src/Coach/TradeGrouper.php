@@ -237,16 +237,22 @@ final class TradeGrouper
         if ($shares < 0 && $has('PS')) {
             return 'Covered put';
         }
+        if ($shares > 0 && $has('PS', 'CS')) {
+            return 'Covered strangle';
+        }
 
         return match (true) {
             $has('PS') => 'Short put',
             $has('CS') => 'Short call',
             $has('PL') => 'Long put',
             $has('CL') => 'Long call',
+            $has('PS', 'CS') && $one('PS') && $one('CS') && $strikes['PS'][0] > $strikes['CS'][0] => 'Inverted strangle',
             $has('PS', 'CS') => $strikes['PS'] === $strikes['CS'] ? 'Short straddle' : 'Short strangle',
             $has('PL', 'CL') => $strikes['PL'] === $strikes['CL'] ? 'Long straddle' : 'Long strangle',
             $has('PS', 'PL') && $one('PS') && $one('PL') => self::vertical('Put', $counts['PS'], $counts['PL'], $openCash),
             $has('CS', 'CL') && $one('CS') && $one('CL') => self::vertical('Call', $counts['CS'], $counts['CL'], $openCash),
+            $has('PS', 'PL') && $one('PS') && 2 === \count($strikes['PL']) && $counts['PS'] === $counts['PL'] => self::butterfly('Put', $strikes['PS'][0], $strikes['PL']),
+            $has('CS', 'CL') && $one('CS') && 2 === \count($strikes['CL']) && $counts['CS'] === $counts['CL'] => self::butterfly('Call', $strikes['CS'][0], $strikes['CL']),
             $has('PS', 'PL', 'CS', 'CL') && $one('PS') && $one('CS') => $strikes['PS'] === $strikes['CS'] ? 'Iron butterfly' : 'Iron condor',
             $has('PS', 'CS', 'CL') => 'Jade lizard',
             $has('CS', 'PS', 'PL') => 'Reverse jade lizard',
@@ -261,5 +267,18 @@ final class TradeGrouper
             $shorts < $longs => $right.' backspread',
             default => $right.($openCash > 0 ? ' credit spread' : ' debit spread'),
         };
+    }
+
+    /**
+     * @param list<float> $longs the two long strikes
+     */
+    private static function butterfly(string $right, float $short, array $longs): string
+    {
+        sort($longs);
+        if ($short <= $longs[0] || $short >= $longs[1]) {
+            return 'Custom';
+        }
+
+        return abs(($short - $longs[0]) - ($longs[1] - $short)) < 0.005 ? $right.' butterfly' : $right.' broken wing butterfly';
     }
 }

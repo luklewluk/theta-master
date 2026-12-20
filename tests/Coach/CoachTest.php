@@ -108,6 +108,79 @@ final class CoachTest extends TestCase
         self::assertSame('Close the tested side', $this->stance($trade, Stance::Defensive)->text);
     }
 
+    public function testAStrangleTestedInTheMoneyRollsToAStraddle(): void
+    {
+        $game = CoachFixture::game();
+        $put = $this->putAtDelta($game, 0.16, 45);
+        CoachFixture::open($game, $put, -1);
+        CoachFixture::open($game, CoachFixture::option($game, OptionRight::Call, 95, 45), -1);
+
+        $straddle = $this->suggestion($this->review($game)->items[1], 'Roll the untested put up to $95');
+
+        self::assertNotNull($straddle);
+        self::assertSame(Stance::Aggressive, $straddle->stance);
+        self::assertStringContainsString('straddle', $straddle->text);
+        self::assertSame([['contract' => $put->key(), 'quantity' => 1], ['contract' => CoachFixture::option($game, OptionRight::Put, 95, 45)->key(), 'quantity' => -1]], $straddle->legs);
+    }
+
+    public function testAndInvertsItWhenTheCreditCoversTheWidth(): void
+    {
+        $game = CoachFixture::game();
+        CoachFixture::open($game, $this->putAtDelta($game, 0.16, 45), -1);
+        CoachFixture::open($game, CoachFixture::option($game, OptionRight::Call, 95, 45), -1, 6.00);
+
+        $invert = $this->suggestion($this->review($game)->items[1], 'Invert');
+
+        self::assertNotNull($invert);
+        self::assertSame(Stance::Aggressive, $invert->stance);
+        $new = Contract::fromKey($invert->legs[1]['contract']);
+        self::assertGreaterThan(95.0, $new->strike);
+        self::assertGreaterThanOrEqual(($new->strike - 95) * 100, 600 + $game->snapshot()->quote($new)->bid * 100, 'the credit covers the width');
+
+        $deep = CoachFixture::game();
+        CoachFixture::open($deep, $this->putAtDelta($deep, 0.16, 45), -1);
+        CoachFixture::open($deep, CoachFixture::option($deep, OptionRight::Call, 90, 45), -1, 0.10);
+        self::assertNull($this->suggestion($this->review($deep)->items[1], 'Invert'), 'a 0.10 credit cannot cover any inversion of a deep call');
+    }
+
+    public function testABigLossStillOffersTheStraddleRoll(): void
+    {
+        $game = CoachFixture::game();
+        CoachFixture::open($game, $this->putAtDelta($game, 0.16, 45), -1, 1.00);
+        CoachFixture::open($game, CoachFixture::option($game, OptionRight::Call, 95, 45), -1, 1.10);
+
+        $trade = $this->review($game)->items[1];
+
+        self::assertSame(Flag::Red, $trade->flag);
+        self::assertStringStartsWith('The loss is', $trade->reasons[0]);
+        self::assertNotNull($this->suggestion($trade, 'Roll the untested put up to $95'));
+    }
+
+    public function testAnInvertedStrangleBetweenItsStrikesHolds(): void
+    {
+        $game = CoachFixture::game();
+        CoachFixture::open($game, CoachFixture::option($game, OptionRight::Put, 102.5, 45), -1, 6.00);
+        CoachFixture::open($game, CoachFixture::option($game, OptionRight::Call, 97.5, 45), -1, 6.00);
+
+        $trade = $this->review($game)->items[1];
+
+        self::assertStringStartsWith('Inverted strangle', $trade->title);
+        self::assertSame('Hold: time is still on your side', $this->stance($trade, Stance::Aggressive)->text);
+        self::assertStringContainsString('of the max profit)', $trade->metrics['P&L']);
+    }
+
+    public function testAnInvertedStrangleThatCannotCoverItsWidthIsRed(): void
+    {
+        $game = CoachFixture::game();
+        CoachFixture::open($game, CoachFixture::option($game, OptionRight::Put, 102.5, 45), -1, 2.00);
+        CoachFixture::open($game, CoachFixture::option($game, OptionRight::Call, 97.5, 45), -1, 2.00);
+
+        $trade = $this->review($game)->items[1];
+
+        self::assertSame(Flag::Red, $trade->flag);
+        self::assertStringContainsString('expiry locks in a loss of $100', implode(' ', $trade->reasons));
+    }
+
     public function testSharesWithoutACallDependOnTheGoal(): void
     {
         $income = CoachFixture::game();
@@ -196,14 +269,14 @@ final class CoachTest extends TestCase
     public function testABearishIncomePlanAlsoGetsAReverseJadeLizard(): void
     {
         $ideas = $this->ideas(CoachFixture::game(direction: Direction::Bearish));
-        $lizards = array_values(array_filter($ideas->suggestions, static fn (Suggestion $s): bool => 3 === \count($s->legs)));
+        $lizards = array_values(array_filter($ideas->suggestions, static fn (Suggestion $s): bool => str_contains($s->text, 'reverse jade lizard')));
         self::assertCount(1, $lizards, 'one reverse jade lizard among: '.implode(' / ', array_map(static fn (Suggestion $s): string => $s->text, $ideas->suggestions)));
         $legs = $this->legs($lizards[0]);
 
         self::assertSame(['C-', 'P-', 'P+'], array_map(static fn (array $leg): string => $leg[0]->right->value.($leg[1] < 0 ? '-' : '+'), $legs));
         self::assertLessThan($legs[1][0]->strike, $legs[2][0]->strike);
         self::assertGreaterThanOrEqual(0.0, $this->payoff($lizards[0], 0.0), 'no loss in a crash');
-        self::assertCount(4, $ideas->suggestions, 'the other ideas stay');
+        self::assertCount(5, $ideas->suggestions, 'the other ideas stay');
     }
 
     public function testBuyingTheStockCheaperAlsoOffersAPutRatioSpread(): void
@@ -266,6 +339,103 @@ final class CoachTest extends TestCase
         self::assertCount(1, $wings->legs);
         self::assertSame(1, $wings->legs[0]['quantity']);
         self::assertLessThan(90.0, Contract::fromKey($wings->legs[0]['contract'])->strike);
+    }
+
+    public function testAHighIvNeutralPlanAlsoOffersAStraddleAndAnIronFly(): void
+    {
+        $ideas = $this->ideas(CoachFixture::game(ivRank: 0.6));
+
+        $straddle = $this->withText($ideas, 'short straddle');
+        self::assertNotNull($straddle);
+        self::assertSame(Stance::Aggressive, $straddle->stance);
+        [[$put], [$call]] = $this->legs($straddle);
+        self::assertSame([OptionRight::Put, OptionRight::Call], [$put->right, $call->right]);
+        self::assertSame($put->strike, $call->strike);
+
+        $fly = $this->withText($ideas, 'iron butterfly');
+        self::assertNotNull($fly);
+        self::assertSame(Stance::Neutral, $fly->stance);
+        [[$longPut], [$shortPut], [$shortCall], [$longCall]] = $this->legs($fly);
+        self::assertSame($shortPut->strike, $shortCall->strike);
+        self::assertEqualsWithDelta($shortPut->strike - $longPut->strike, $longCall->strike - $shortCall->strike, 2.5, 'wings at about the credit on both sides');
+        self::assertGreaterThan(0.0, $fly->netPrice);
+
+        $calm = $this->ideas(CoachFixture::game(ivRank: 0.4));
+        self::assertNull($this->withText($calm, 'short straddle'));
+        self::assertNull($this->withText($calm, 'iron butterfly'));
+    }
+
+    public function testAFreshStraddleIsNotTested(): void
+    {
+        $game = CoachFixture::game();
+        CoachFixture::open($game, CoachFixture::option($game, OptionRight::Put, 100, 45), -1);
+        CoachFixture::open($game, CoachFixture::option($game, OptionRight::Call, 100, 45), -1);
+        $trade = $this->review($game)->items[1];
+        self::assertSame(Flag::Green, $trade->flag, implode(' ', $trade->reasons));
+
+        $past = CoachFixture::game();
+        CoachFixture::open($past, CoachFixture::option($past, OptionRight::Put, 90, 45), -1, 3.00);
+        CoachFixture::open($past, CoachFixture::option($past, OptionRight::Call, 90, 45), -1, 3.00);
+        self::assertStringContainsString('90 call is tested', implode(' ', $this->review($past)->items[1]->reasons), 'the stock is past the breakeven of 96');
+    }
+
+    public function testADirectionalPlanAlsoOffersABrokenWingButterfly(): void
+    {
+        foreach ([Direction::Bullish, Direction::Bearish] as $direction) {
+            $bwb = $this->withText($this->ideas(CoachFixture::game(TradingGoal::Balanced, $direction)), 'broken wing butterfly');
+            self::assertNotNull($bwb, $direction->value);
+            self::assertSame(Stance::Defensive, $bwb->stance);
+            [[$near, $nearQuantity], [$short, $shortQuantity], [$far, $farQuantity]] = $this->legs($bwb);
+            $right = Direction::Bullish === $direction ? OptionRight::Put : OptionRight::Call;
+            self::assertSame([$right, $right, $right], [$near->right, $short->right, $far->right]);
+            self::assertSame([$nearQuantity, -2 * $nearQuantity, $nearQuantity], [$nearQuantity, $shortQuantity, $farQuantity]);
+            self::assertLessThan(abs($far->strike - $short->strike), abs($near->strike - $short->strike), 'the far wing is broken');
+            self::assertSame(OptionRight::Put === $right, $near->strike > $short->strike, 'the near wing is towards the money');
+            self::assertGreaterThan(0.0, $bwb->netPrice, 'a credit: no risk on the near side');
+        }
+
+        self::assertNull($this->withText($this->ideas(CoachFixture::game(TradingGoal::Balanced)), 'broken wing'));
+        self::assertNull($this->withText($this->ideas(CoachFixture::game(TradingGoal::Acquire, Direction::Bullish)), 'broken wing'));
+    }
+
+    public function testCheapIvDirectionalPlanAlsoOffersADebitSpread(): void
+    {
+        foreach ([Direction::Bullish, Direction::Bearish] as $direction) {
+            $game = CoachFixture::game(direction: $direction, ivRank: 0.1);
+            $spread = $this->withText($this->ideas($game), 'debit spread');
+            self::assertNotNull($spread, $direction->value);
+            self::assertSame(Stance::Aggressive, $spread->stance);
+            [[$long, $longs], [$short, $shorts]] = $this->legs($spread);
+            $right = Direction::Bullish === $direction ? OptionRight::Call : OptionRight::Put;
+            self::assertSame([$right, $right], [$long->right, $short->right]);
+            self::assertSame(-$longs, $shorts);
+            self::assertEqualsWithDelta(0.50, abs($game->snapshot()->quote($long)->greeks->delta), 0.06);
+            self::assertSame(OptionRight::Call === $right, $short->strike > $long->strike);
+            self::assertLessThan(0.0, $spread->netPrice, 'a debit');
+            self::assertLessThanOrEqual(Coach::DEFINED_SIZE * 100_000, -$spread->netPrice, 'the debit is the risk');
+        }
+
+        self::assertNull($this->withText($this->ideas(CoachFixture::game(ivRank: 0.1)), 'debit spread'));
+        self::assertNull($this->withText($this->ideas(CoachFixture::game(TradingGoal::Acquire, Direction::Bullish, ivRank: 0.1)), 'debit spread'));
+    }
+
+    public function testHeldSharesCanBecomeACoveredStrangle(): void
+    {
+        $game = CoachFixture::game(TradingGoal::Acquire, Direction::Bullish);
+        CoachFixture::open($game, Contract::stock(), 200, 100.0);
+
+        $strangle = $this->suggestion($this->review($game)->items[1], 'Covered strangle');
+
+        self::assertNotNull($strangle);
+        self::assertSame(Stance::Aggressive, $strangle->stance);
+        [[$call, $calls], [$put, $puts]] = $this->legs($strangle);
+        self::assertSame([OptionRight::Call, -2, OptionRight::Put, -2], [$call->right, $calls, $put->right, $puts]);
+        self::assertGreaterThanOrEqual(100.0, $call->strike, 'never below the cost basis');
+        self::assertLessThan(100.0 + 0.01, $put->strike);
+
+        $short = CoachFixture::game(TradingGoal::Acquire, Direction::Bullish, cash: 30_000);
+        CoachFixture::open($short, Contract::stock(), 200, 100.0);
+        self::assertSame(-1, $this->legs($this->suggestion($this->review($short)->items[1], 'Covered strangle'))[1][1], 'cash for one more lot only');
     }
 
     public function testTheGoalDeltaFollowsTheDirection(): void
@@ -396,6 +566,28 @@ final class CoachTest extends TestCase
         }
 
         return $cash;
+    }
+
+    private function suggestion(Advice $advice, string $start): ?Suggestion
+    {
+        foreach ($advice->suggestions as $suggestion) {
+            if (str_starts_with($suggestion->text, $start)) {
+                return $suggestion;
+            }
+        }
+
+        return null;
+    }
+
+    private function withText(Advice $advice, string $text): ?Suggestion
+    {
+        foreach ($advice->suggestions as $suggestion) {
+            if (str_contains($suggestion->text, $text)) {
+                return $suggestion;
+            }
+        }
+
+        return null;
     }
 
     private function ratio(Advice $ideas): ?Suggestion

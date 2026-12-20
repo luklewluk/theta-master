@@ -95,6 +95,55 @@ final class TradeGrouperTest extends TestCase
         self::assertEqualsWithDelta(500 + 40, $trade->maxLoss, 1e-6);
     }
 
+    public function testAShortPutAboveAShortCallIsAnInvertedStrangle(): void
+    {
+        $game = CoachFixture::game();
+        CoachFixture::open($game, CoachFixture::option($game, OptionRight::Put, 105, 45), -1, 7.00);
+        CoachFixture::open($game, CoachFixture::option($game, OptionRight::Call, 100, 45), -1, 3.00);
+
+        [$trade] = TradeGrouper::group(CoachFixture::views($game), $game->snapshot());
+
+        self::assertSame('Inverted strangle', $trade->label);
+        self::assertEqualsWithDelta(1000.0, $trade->openCash, 1e-6);
+        self::assertEqualsWithDelta(1000 - 500, $trade->maxProfit, 1e-6, 'the credit minus the width');
+    }
+
+    public function testAButterflyWithUnequalWingsIsABrokenWingButterfly(): void
+    {
+        $game = CoachFixture::game();
+        CoachFixture::open($game, CoachFixture::option($game, OptionRight::Put, 97.5, 45), 1, 3.40);
+        CoachFixture::open($game, CoachFixture::option($game, OptionRight::Put, 95, 45), -2, 2.60);
+        CoachFixture::open($game, CoachFixture::option($game, OptionRight::Put, 90, 45), 1, 1.30);
+
+        [$trade] = TradeGrouper::group(CoachFixture::views($game), $game->snapshot());
+
+        self::assertSame('Put broken wing butterfly', $trade->label);
+        self::assertFalse($trade->undefinedRisk);
+        self::assertEqualsWithDelta(50.0, $trade->openCash, 1e-6);
+        self::assertEqualsWithDelta(250 + 50, $trade->maxProfit, 1e-6, 'the near wing plus the credit, at the short strike');
+        self::assertEqualsWithDelta(500 - 250 - 50, $trade->maxLoss, 1e-6);
+
+        $even = CoachFixture::game();
+        foreach ([[97.5, 1], [95, -2], [92.5, 1]] as [$strike, $quantity]) {
+            CoachFixture::open($even, CoachFixture::option($even, OptionRight::Put, $strike, 45), $quantity);
+        }
+        self::assertSame('Put butterfly', TradeGrouper::group(CoachFixture::views($even), $even->snapshot())[0]->label);
+    }
+
+    public function testSharesWithAShortCallAndPutAreACoveredStrangle(): void
+    {
+        $game = CoachFixture::game();
+        CoachFixture::open($game, Contract::stock(), 200, 100.0);
+        CoachFixture::open($game, CoachFixture::option($game, OptionRight::Call, 110, 45), -2);
+        CoachFixture::open($game, CoachFixture::option($game, OptionRight::Put, 90, 45), -2);
+
+        $trades = TradeGrouper::group(CoachFixture::views($game), $game->snapshot());
+
+        self::assertCount(1, $trades);
+        self::assertSame('Covered strangle', $trades[0]->label);
+        self::assertTrue($trades[0]->undefinedRisk, 'the put is not covered');
+    }
+
     public function testAnIronCondorRisksTheWidthMinusTheCredit(): void
     {
         $game = CoachFixture::game();
