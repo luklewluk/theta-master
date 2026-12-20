@@ -7,6 +7,7 @@ use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 use Symfony\Component\BrowserKit\Cookie;
 use Symfony\Component\Clock\Test\ClockSensitiveTrait;
+use Symfony\Component\DomCrawler\Crawler;
 
 final class GameFlowTest extends WebTestCase
 {
@@ -135,6 +136,20 @@ final class GameFlowTest extends WebTestCase
         $this->client->jsonRequest('POST', '/api/analyze', ['legs' => [['contract' => 'X|bad', 'quantity' => 1]]]);
 
         self::assertResponseStatusCodeSame(422);
+    }
+
+    public function testNewGameShowsTheStockAndThePlanAndFoldsTheRest(): void
+    {
+        $crawler = $this->client->request('GET', '/new');
+
+        $advanced = $crawler->filter('.setup-form details.setup-advanced');
+        self::assertCount(1, $advanced);
+        self::assertNull($advanced->attr('open'), 'folded');
+        $upFront = $crawler->filter('.setup-form select, .setup-form input')->reduce(static fn (Crawler $field): bool => null === $field->closest('details'));
+        self::assertSame(['market', 'goal', 'direction'], $upFront->each(static fn (Crawler $field): ?string => $field->attr('name')));
+        self::assertCount(1, $advanced->filter('input[name="startingCash"]'));
+        self::assertCount(1, $advanced->filter('input[name="seed"]'));
+        self::assertNull($advanced->filter('input[type="checkbox"][name="cashInterest"]')->attr('checked'), 'cash earns no interest by default');
     }
 
     public function testCashInterestCanBeTurnedOff(): void

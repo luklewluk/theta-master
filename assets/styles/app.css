@@ -366,6 +366,12 @@ input[type="number"], select {
 .setup-form small { color: var(--ink-faint); font-size: 0.75rem; }
 .setup-form .check-note { margin-top: -0.55rem; padding-left: 1.4rem; }
 .setup-error { grid-column: 1 / -1; }
+.setup-basics { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.8rem 2rem; align-items: start; }
+.setup-basics select { font-size: var(--step-0); }
+.setup-advanced { grid-column: 1 / -1; border-top: 1px solid var(--rule); padding-top: 1rem; }
+.setup-advanced summary { cursor: pointer; font-weight: 600; }
+.setup-advanced summary .sub { margin-left: 0.6rem; }
+.setup-advanced-body { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem 2rem; margin-top: 1.25rem; }
 .setup-actions { grid-column: 1 / -1; display: flex; gap: 0.75rem; }
 .setup-actions .btn { padding: 0.7rem 1.4rem; font-size: var(--step-1); }
 .setup-note { grid-column: 1 / -1; color: var(--ink-faint); font-size: var(--step--1); max-width: 44rem; }
@@ -388,7 +394,10 @@ input[type="number"], select {
     .tape-name { display: none; }
     .tape-figures { grid-column: 1 / -1; justify-self: start; gap: 1rem; flex-wrap: wrap; }
     .chain-summary { grid-template-columns: 1fr; }
-    .setup-form { grid-template-columns: 1fr; padding: 1.25rem; }
+    /* minmax(0, ...): a long option text would otherwise widen the column past the screen. */
+    .setup-form, .setup-basics, .setup-advanced-body { grid-template-columns: minmax(0, 1fr); }
+    .setup-form { padding: 1.25rem; }
+    .setup-actions { flex-wrap: wrap; }
     .setup-title { font-size: var(--step-3); }
 }
 

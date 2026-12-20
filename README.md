@@ -17,7 +17,7 @@ Play it at **https://thetamaster.coderoll.cc**. The game needs no account.
 - **Risk-based margin**, early assignment, exercise at expiry, a margin call when the requirement is above net liquidation, and liquidation if the call is not met.
 - **Coach.** Each trade and the whole portfolio get a green, yellow or red flag. Suggestions come in aggressive, neutral and defensive versions, and each one loads into the order ticket. The rules follow common habits for selling premium: open at about 45 days, take profit at 50%, manage at 21 days, roll for a credit and never for a debit, and keep buying power usage in line with implied volatility. When implied volatility is low, it suggests a calendar spread instead of selling cheap premium. You set the goal (income, balanced or getting the stock cheaper), the target delta and the direction (neutral, bullish or bearish).
 - **Charts** for price and volatility, the term structure, portfolio risk across prices and dates, and the account.
-- **Game settings:** starting cash, commissions, game length, stock price, volatility, interest rate, dividend yield, bid/ask spread, earnings, interest on cash and a seed to replay the same market.
+- **Game settings:** the new game screen asks for the stock, the goal and the direction. Advanced settings, folded by default: starting cash, commissions, game length, stock price, volatility, interest rate, dividend yield, bid/ask spread, earnings, interest on cash (off by default) and a seed to replay the same market.
 
 ## How to play
 

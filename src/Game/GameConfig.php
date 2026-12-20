@@ -30,7 +30,7 @@ final class GameConfig
     public bool $earnings = true;
 
     /** Off: positive cash earns nothing, a negative balance is still charged. */
-    public bool $cashInterest = true;
+    public bool $cashInterest = false;
 
     #[Assert\Range(min: 0, max: 10)]
     public float $commissionPerContract = 0.65;

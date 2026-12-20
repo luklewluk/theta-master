@@ -6,28 +6,20 @@
 <main class="setup">
     <header class="setup-head">
         <h1 class="setup-title">Theta Master</h1>
-        <p class="setup-lede">A fictional stock or a real one in disguise, a full option chain priced by an American-option model, and one trading day per round. Set the account and the market, then trade.</p>
+        <p class="setup-lede">A fictional stock or a real one in disguise, a full option chain priced by an American-option model, and one trading day per round. Choose a stock and a plan, then trade.</p>
     </header>
 
-    <form method="post" action="{{ path('app_create') }}" class="setup-form" data-turbo="false" data-controller="setup">
+    <form method="post" action="{{ path('app_create') }}" class="setup-form" data-turbo="false" data-controller="setup" data-action="invalid->setup#reveal:capture">
         {% if error %}<p class="notice notice-alert setup-error" role="alert">{{ error }} Try again, or start a simulated game.</p>{% endif %}
-        <fieldset>
-            <legend>Account</legend>
-            <label>Starting cash ($)
-                <input type="number" name="startingCash" value="{{ config.startingCash }}" min="1000" max="100000000" step="1000" required>
+        <div class="setup-basics">
+            <label>Stock
+                <select name="market" data-setup-target="source" data-action="setup#update">
+                    {% for source in marketSources %}
+                        <option value="{{ source.value }}" {{ source == config.market ? 'selected' }}>{{ source.label }}</option>
+                    {% endfor %}
+                </select>
+                <small data-setup-target="historicalOnly">A real US stock or fund between 2008 and today. Prices are real, dates move to today, and the name is hidden until you end the game. The first start downloads the data, which takes a few seconds.</small>
             </label>
-            <label>Commission per contract ($)
-                <input type="number" name="commissionPerContract" value="{{ config.commissionPerContract }}" min="0" max="10" step="0.01" required>
-            </label>
-            <label>Commission per share ($)
-                <input type="number" name="commissionPerShare" value="{{ config.commissionPerShare }}" min="0" max="1" step="0.001" required>
-            </label>
-            <label class="check">
-                <input type="hidden" name="cashInterest" value="0">
-                <input type="checkbox" name="cashInterest" value="1" {{ config.cashInterest ? 'checked' }}>
-                Interest on cash at the risk-free rate
-            </label>
-            <small class="check-note">Off: cash earns nothing. A negative balance is still charged at the rate + 1%. The rate still prices the options.</small>
             <label>Goal
                 <select name="goal">
                     {% for goal in goals %}
@@ -43,58 +35,74 @@
                 </select>
                 <small>The coach keeps portfolio delta in this band. A short put alone is bullish: only two-sided trades are neutral.</small>
             </label>
-            <label>Target delta
-                <input type="number" name="targetDelta" value="{{ config.targetDelta }}" min="0.05" max="0.5" step="0.01" placeholder="From the goal">
-                <small>Delta of the options the coach suggests selling. Empty: the goal's delta.</small>
-            </label>
-            <label>Game length (trading days)
-                <input type="number" name="gameLength" value="{{ config.gameLength }}" min="5" max="2520" step="1" placeholder="No limit">
-            </label>
-        </fieldset>
+        </div>
 
-        <fieldset>
-            <legend>Market</legend>
-            <label>Stock
-                <select name="market" data-setup-target="source" data-action="setup#update">
-                    {% for source in marketSources %}
-                        <option value="{{ source.value }}" {{ source == config.market ? 'selected' }}>{{ source.label }}</option>
-                    {% endfor %}
-                </select>
-                <small data-setup-target="historicalOnly">A real US stock or fund between 2008 and today. Prices are real, dates move to today, and the name is hidden until you end the game. The first start downloads the data, which takes a few seconds.</small>
-            </label>
-            <label data-setup-target="simulatedOnly">Starting stock price ($)
-                <input type="number" name="startingPrice" value="{{ config.startingPrice }}" min="5" max="5000" step="0.01" placeholder="Random">
-            </label>
-            <label data-setup-target="simulatedOnly">Volatility
-                <select name="volatility">
-                    {% for level in volatilityLevels %}
-                        <option value="{{ level.value }}" {{ level == config.volatility ? 'selected' }}>{{ level.label }}</option>
-                    {% endfor %}
-                </select>
-            </label>
-            <label>Risk-free rate (%)
-                <input type="number" name="riskFreeRate" value="{{ config.riskFreeRate }}" min="0" max="20" step="0.05" required>
-            </label>
-            <label>Dividend yield (%)
-                <input type="number" name="dividendYield" value="{{ config.dividendYield }}" min="0" max="15" step="0.05" required>
-            </label>
-            <label>Bid/ask spread
-                <select name="spread">
-                    {% for width in spreadWidths %}
-                        <option value="{{ width.value }}" {{ width == config.spread ? 'selected' }}>{{ width.label }}</option>
-                    {% endfor %}
-                </select>
-            </label>
-            <label class="check" data-setup-target="simulatedOnly">
-                <input type="hidden" name="earnings" value="0">
-                <input type="checkbox" name="earnings" value="1" {{ config.earnings ? 'checked' }}>
-                Quarterly earnings (gaps, IV run-up and crush)
-            </label>
-            <label>Seed
-                <input type="number" name="seed" value="{{ config.seed }}" min="0" step="1" placeholder="Random">
-                <small>The same seed and settings replay the same market.</small>
-            </label>
-        </fieldset>
+        <details class="setup-advanced" data-setup-target="advanced">
+            <summary>Advanced settings <span class="sub">cash, commissions, rates, volatility, spread, earnings, seed</span></summary>
+            <div class="setup-advanced-body">
+                <fieldset>
+                    <legend>Account</legend>
+                    <label>Starting cash ($)
+                        <input type="number" name="startingCash" value="{{ config.startingCash }}" min="1000" max="100000000" step="1000" required>
+                    </label>
+                    <label>Commission per contract ($)
+                        <input type="number" name="commissionPerContract" value="{{ config.commissionPerContract }}" min="0" max="10" step="0.01" required>
+                    </label>
+                    <label>Commission per share ($)
+                        <input type="number" name="commissionPerShare" value="{{ config.commissionPerShare }}" min="0" max="1" step="0.001" required>
+                    </label>
+                    <label class="check">
+                        <input type="hidden" name="cashInterest" value="0">
+                        <input type="checkbox" name="cashInterest" value="1" {{ config.cashInterest ? 'checked' }}>
+                        Interest on cash at the risk-free rate
+                    </label>
+                    <small class="check-note">Off: cash earns nothing. A negative balance is still charged at the rate + 1%. The rate still prices the options.</small>
+                    <label>Target delta
+                        <input type="number" name="targetDelta" value="{{ config.targetDelta }}" min="0.05" max="0.5" step="0.01" placeholder="From the goal">
+                        <small>Delta of the options the coach suggests selling. Empty: the goal's delta.</small>
+                    </label>
+                    <label>Game length (trading days)
+                        <input type="number" name="gameLength" value="{{ config.gameLength }}" min="5" max="2520" step="1" placeholder="No limit">
+                    </label>
+                </fieldset>
+
+                <fieldset>
+                    <legend>Market</legend>
+                    <label data-setup-target="simulatedOnly">Starting stock price ($)
+                        <input type="number" name="startingPrice" value="{{ config.startingPrice }}" min="5" max="5000" step="0.01" placeholder="Random">
+                    </label>
+                    <label data-setup-target="simulatedOnly">Volatility
+                        <select name="volatility">
+                            {% for level in volatilityLevels %}
+                                <option value="{{ level.value }}" {{ level == config.volatility ? 'selected' }}>{{ level.label }}</option>
+                            {% endfor %}
+                        </select>
+                    </label>
+                    <label>Risk-free rate (%)
+                        <input type="number" name="riskFreeRate" value="{{ config.riskFreeRate }}" min="0" max="20" step="0.05" required>
+                    </label>
+                    <label>Dividend yield (%)
+                        <input type="number" name="dividendYield" value="{{ config.dividendYield }}" min="0" max="15" step="0.05" required>
+                    </label>
+                    <label>Bid/ask spread
+                        <select name="spread">
+                            {% for width in spreadWidths %}
+                                <option value="{{ width.value }}" {{ width == config.spread ? 'selected' }}>{{ width.label }}</option>
+                            {% endfor %}
+                        </select>
+                    </label>
+                    <label class="check" data-setup-target="simulatedOnly">
+                        <input type="hidden" name="earnings" value="0">
+                        <input type="checkbox" name="earnings" value="1" {{ config.earnings ? 'checked' }}>
+                        Quarterly earnings (gaps, IV run-up and crush)
+                    </label>
+                    <label>Seed
+                        <input type="number" name="seed" value="{{ config.seed }}" min="0" step="1" placeholder="Random">
+                        <small>The same seed and settings replay the same market.</small>
+                    </label>
+                </fieldset>
+            </div>
+        </details>
 
         <div class="setup-actions">
             <button type="submit" class="btn btn-primary">Start trading</button>
