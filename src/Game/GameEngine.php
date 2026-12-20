@@ -5,6 +5,7 @@ namespace App\Game;
 use App\History\HistoricalMarket;
 use App\History\ScenarioPicker;
 use App\History\ScenarioRepository;
+use App\History\Universe;
 use App\Market\MarketParameters;
 use App\Market\MarketSimulator;
 use App\Market\Rng;
@@ -81,7 +82,7 @@ final class GameEngine
     private function newHistoricalGame(GameConfig $config, int $seed, Rng $rng): Game
     {
         [$scenario, $data] = $this->scenarios->pick($rng, self::PRE_HISTORY_DAYS, $config->gameLength);
-        [$ticker, $company] = NameGenerator::generate($rng);
+        [$ticker, $company] = NameGenerator::generate($rng, Universe::SECTORS[$scenario->symbol]);
         $params = HistoricalMarket::parameters($data, $scenario, self::PRE_HISTORY_DAYS, $config->riskFreeRate / 100, $config->dividendYield / 100);
 
         $today = TradingCalendar::onOrBefore(TradingCalendar::date($this->clock->now()->format('Y-m-d')));

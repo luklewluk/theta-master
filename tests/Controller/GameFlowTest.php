@@ -260,6 +260,7 @@ final class GameFlowTest extends WebTestCase
         $name = $crawler->filter('.reveal-name')->getNode(0)->firstChild->textContent;
         $symbol = $crawler->filter('.reveal-symbol')->text();
         self::assertContains(trim($name), \App\History\Universe::SYMBOLS);
+        self::assertMatchesRegularExpression('/New game: [A-Za-z]+ '.preg_quote(\App\History\Universe::SECTORS[$symbol], '/').'/', $active, 'the fictional name has the sector of the real stock');
         self::assertStringNotContainsString(trim($name), $active);
         self::assertStringNotContainsString('('.$symbol.')', $active);
         $dates = json_decode((string) $crawler->filter('[data-chart-kind-value="price"]')->attr('data-chart-data-value'), true)['dates'];

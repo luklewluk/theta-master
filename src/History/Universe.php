@@ -52,6 +52,55 @@ final class Universe
         'IWM' => 'iShares Russell 2000 ETF',
     ];
 
+    /**
+     * The sector in the fictional name of each stock. Each sector is shared by several stocks where possible, so the
+     * name fits the business without giving the stock away.
+     */
+    public const array SECTORS = [
+        'AAPL' => 'Technologies',
+        'MSFT' => 'Technologies',
+        'AMZN' => 'Digital',
+        'GOOGL' => 'Digital',
+        'META' => 'Digital',
+        'NVDA' => 'Semiconductor',
+        'TSLA' => 'Motors',
+        'NFLX' => 'Media',
+        'AMD' => 'Semiconductor',
+        'INTC' => 'Semiconductor',
+        'CSCO' => 'Technologies',
+        'ORCL' => 'Technologies',
+        'IBM' => 'Technologies',
+        'JPM' => 'Financial',
+        'BAC' => 'Financial',
+        'GS' => 'Financial',
+        'V' => 'Payments',
+        'MA' => 'Payments',
+        'XOM' => 'Energy',
+        'CVX' => 'Energy',
+        'KO' => 'Beverages',
+        'PEP' => 'Beverages',
+        'WMT' => 'Retail',
+        'COST' => 'Retail',
+        'HD' => 'Retail',
+        'MCD' => 'Restaurants',
+        'SBUX' => 'Restaurants',
+        'NKE' => 'Apparel',
+        'DIS' => 'Media',
+        'BA' => 'Industries',
+        'CAT' => 'Industries',
+        'GE' => 'Industries',
+        'F' => 'Motors',
+        'PFE' => 'Healthcare',
+        'JNJ' => 'Healthcare',
+        'MRK' => 'Healthcare',
+        'UNH' => 'Healthcare',
+        'T' => 'Communications',
+        'VZ' => 'Communications',
+        'SPY' => 'Index Fund',
+        'QQQ' => 'Index Fund',
+        'IWM' => 'Index Fund',
+    ];
+
     /** The benchmark used to scale index volatility to a stock. */
     public const string BENCHMARK = 'SPY';
 
