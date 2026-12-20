@@ -46,9 +46,26 @@ set('keep_releases', 3);
 set('writable_mode', 'skip');
 
 set('bin/php', fn (): string => fromEnv('DEPLOY_PHP', '/usr/bin/php8.5'));
-// Composer wherever the server has it (/usr/bin from a package, /usr/local/bin
-// from the installer), run with the PHP chosen above.
-set('bin/composer', fn (): string => fromEnv('DEPLOY_COMPOSER', '{{bin/php}} '.which('composer')));
+
+// The server-wide composer can be too old for this PHP (composer 2.6 fails on
+// PHP 8.5 in RemoteFilesystem), so the deploy keeps its own Composer 2 in .dep,
+// checked against the published checksum on download and updated on every run.
+set('bin/composer', static function (): string {
+    $custom = getenv('DEPLOY_COMPOSER');
+    if (false !== $custom && '' !== $custom) {
+        return $custom;
+    }
+
+    $phar = '{{deploy_path}}/.dep/composer.phar';
+    $url = 'https://getcomposer.org/download/latest-2.x/composer.phar';
+    if (test("[ -f $phar ]")) {
+        run("{{bin/php}} $phar self-update --2 --no-interaction");
+    } else {
+        run("curl -fsSL -o $phar.download $url && echo \"\$(curl -fsSL $url.sha256)  $phar.download\" | sha256sum -c - && mv $phar.download $phar");
+    }
+
+    return "{{bin/php}} $phar";
+});
 set('composer_options', '--verbose --prefer-dist --no-progress --no-interaction --no-dev --optimize-autoloader --classmap-authoritative');
 
 // shared_files ['.env.local'] and shared_dirs ['var/log'] come from the Symfony recipe.
