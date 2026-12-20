@@ -4,21 +4,21 @@
         <span class="flag flag-{{ coach.flag.value }}">{{ coach.flag.label }}</span>
         <form class="coach-plan" method="post" action="{{ path('app_plan') }}">
             <label>Goal
-                <select name="goal" data-action="coach#goalChanged">
+                <select name="goal" data-coach-target="goal" data-action="coach#planChanged">
                     {% for goal in goals %}
-                        <option value="{{ goal.value }}" data-delta="{{ goal.targetDelta|number_format(2) }}" {{ goal == game.goal ? 'selected' }}>{{ goal.label }}</option>
+                        <option value="{{ goal.value }}" data-title="{{ goal.title }}" data-deltas="{{ goal.deltas|json_encode }}" {{ goal == game.goal ? 'selected' }}>{{ goal.label(game.direction) }}</option>
                     {% endfor %}
                 </select>
             </label>
             <label>Direction
-                <select name="direction">
+                <select name="direction" data-coach-target="direction" data-action="coach#planChanged">
                     {% for direction in directions %}
                         <option value="{{ direction.value }}" {{ direction == game.direction ? 'selected' }}>{{ direction.label }}</option>
                     {% endfor %}
                 </select>
             </label>
             <label>Target delta
-                <input type="number" name="targetDelta" value="{{ game.targetDelta }}" min="0.05" max="0.5" step="0.01" placeholder="{{ game.goal.targetDelta|number_format(2) }}" data-coach-target="delta">
+                <input type="number" name="targetDelta" value="{{ game.targetDelta }}" min="0.05" max="0.5" step="0.01" placeholder="{{ game.goal.targetDelta(game.direction)|number_format(2) }}" data-coach-target="delta">
             </label>
             <button type="submit" class="btn btn-quiet">Save plan</button>
         </form>

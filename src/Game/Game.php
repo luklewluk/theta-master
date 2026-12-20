@@ -54,7 +54,7 @@ final class Game
     /** Delta of the options the coach suggests selling. */
     public function targetDelta(): float
     {
-        return $this->targetDelta ?? $this->goal->targetDelta();
+        return $this->targetDelta ?? $this->goal->targetDelta($this->direction);
     }
 
     public function snapshot(): MarketSnapshot

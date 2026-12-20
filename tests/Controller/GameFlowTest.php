@@ -233,6 +233,16 @@ final class GameFlowTest extends WebTestCase
         self::assertResponseStatusCodeSame(422);
     }
 
+    public function testTheGoalLabelShowsTheDeltaOfTheDirection(): void
+    {
+        $this->startGame(['goal' => 'acquire', 'direction' => 'bearish']);
+        $crawler = $this->client->request('GET', '/');
+
+        self::assertSame('Get the stock cheaper (0.30Δ)', $crawler->filter('.coach-plan option[value="acquire"]')->text());
+        self::assertSame('0.30', $crawler->filter('.coach-plan input[name="targetDelta"]')->attr('placeholder'));
+        self::assertSame(['neutral' => '0.45', 'bullish' => '0.45', 'bearish' => '0.30'], json_decode($crawler->filter('.coach-plan option[value="acquire"]')->attr('data-deltas'), true));
+    }
+
     public function testHistoricalGameHidesTheStockUntilItEnds(): void
     {
         $this->startGame(['market' => 'historical', 'startingPrice' => '']);

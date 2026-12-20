@@ -207,6 +207,7 @@ final class TradeGrouper
             $has('CS', 'CL') && $one('CS') && $one('CL') => $openCash > 0 ? 'Call credit spread' : 'Call debit spread',
             $has('PS', 'PL', 'CS', 'CL') && $one('PS') && $one('CS') => $strikes['PS'] === $strikes['CS'] ? 'Iron butterfly' : 'Iron condor',
             $has('PS', 'CS', 'CL') => 'Jade lizard',
+            $has('CS', 'PS', 'PL') => 'Reverse jade lizard',
             default => 'Custom',
         };
     }

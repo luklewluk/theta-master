@@ -159,7 +159,7 @@ final class CoachTest extends TestCase
             self::assertSame(['P'], $this->rights($suggestion));
         }
         foreach ($this->ideas(CoachFixture::game(direction: Direction::Bearish))->suggestions as $suggestion) {
-            self::assertSame(['C'], $this->rights($suggestion));
+            self::assertContains('C', $this->rights($suggestion), 'every bearish idea sells a call: '.$suggestion->text);
         }
 
         $buy = $this->stance($this->ideas(CoachFixture::game(TradingGoal::Acquire, Direction::Bullish)), Stance::Neutral);
@@ -167,6 +167,56 @@ final class CoachTest extends TestCase
         self::assertSame(['P'], $this->rights($buyLower));
         self::assertLessThan(Contract::fromKey($buy->legs[0]['contract'])->strike, Contract::fromKey($buyLower->legs[0]['contract'])->strike);
         self::assertStringContainsString('cash-secured put', $buy->text);
+    }
+
+    public function testBuyingTheStockCheaperSellsACallUnlessBullish(): void
+    {
+        foreach ([Direction::Bearish, Direction::Neutral] as $direction) {
+            $ideas = $this->ideas(CoachFixture::game(TradingGoal::Acquire, $direction));
+
+            $strangle = $this->legs($this->stance($ideas, Stance::Aggressive));
+            self::assertSame(['P-', 'C-'], array_map(static fn (array $leg): string => $leg[0]->right->value.($leg[1] < 0 ? '-' : '+'), $strangle), $direction->value);
+            self::assertLessThan($strangle[1][0]->strike, $strangle[0][0]->strike);
+
+            $lizard = $this->stance($ideas, Stance::Defensive);
+            $legs = $this->legs($lizard);
+            self::assertSame(['P-', 'C-', 'C+'], array_map(static fn (array $leg): string => $leg[0]->right->value.($leg[1] < 0 ? '-' : '+'), $legs), $lizard->text);
+            self::assertGreaterThan($legs[1][0]->strike, $legs[2][0]->strike);
+            self::assertGreaterThanOrEqual(0.0, $this->payoff($lizard, 2 * $legs[2][0]->strike), 'no loss in a rally');
+        }
+
+        $bullish = $this->ideas(CoachFixture::game(TradingGoal::Acquire, Direction::Bullish));
+        self::assertSame(['P'], $this->rights($this->stance($bullish, Stance::Aggressive)));
+        $defensive = $this->stance($bullish, Stance::Defensive);
+        self::assertCount(1, $defensive->legs);
+        self::assertSame(['P'], $this->rights($defensive));
+        self::assertStringContainsString('half size', $defensive->text);
+    }
+
+    public function testABearishIncomePlanAlsoGetsAReverseJadeLizard(): void
+    {
+        $ideas = $this->ideas(CoachFixture::game(direction: Direction::Bearish));
+        $lizards = array_values(array_filter($ideas->suggestions, static fn (Suggestion $s): bool => 3 === \count($s->legs)));
+        self::assertCount(1, $lizards, 'one reverse jade lizard among: '.implode(' / ', array_map(static fn (Suggestion $s): string => $s->text, $ideas->suggestions)));
+        $legs = $this->legs($lizards[0]);
+
+        self::assertSame(['C-', 'P-', 'P+'], array_map(static fn (array $leg): string => $leg[0]->right->value.($leg[1] < 0 ? '-' : '+'), $legs));
+        self::assertLessThan($legs[1][0]->strike, $legs[2][0]->strike);
+        self::assertGreaterThanOrEqual(0.0, $this->payoff($lizards[0], 0.0), 'no loss in a crash');
+        self::assertCount(4, $ideas->suggestions, 'the other ideas stay');
+    }
+
+    public function testTheGoalDeltaFollowsTheDirection(): void
+    {
+        $game = CoachFixture::game(TradingGoal::Acquire, Direction::Bearish);
+        self::assertSame(0.30, $game->targetDelta());
+        self::assertStringContainsString('(0.30Δ)', TradingGoal::Acquire->label(Direction::Bearish));
+        self::assertStringContainsString('(0.45Δ)', TradingGoal::Acquire->label(Direction::Neutral));
+        $put = $this->stance($this->ideas($game), Stance::Neutral)->legs[0];
+        self::assertEqualsWithDelta(0.30, abs($this->delta($game, [$put]) / $put['quantity']), 0.05);
+
+        $game->targetDelta = 0.40;
+        self::assertSame(0.40, $game->targetDelta(), 'a typed delta is used as typed');
     }
 
     public function testIdeasSellAtTheTargetDelta(): void
@@ -267,6 +317,23 @@ final class CoachTest extends TestCase
         self::assertStringStartsWith('New trade ideas', $ideas->title);
 
         return $ideas;
+    }
+
+    /** @return list<array{Contract, int}> */
+    private function legs(Suggestion $suggestion): array
+    {
+        return array_map(static fn (array $leg): array => [Contract::fromKey($leg['contract']), $leg['quantity']], $suggestion->legs);
+    }
+
+    /** Cash at expiry for a stock price: the order's credit or debit plus the intrinsic values. */
+    private function payoff(Suggestion $suggestion, float $price): float
+    {
+        $cash = $suggestion->netPrice;
+        foreach ($this->legs($suggestion) as [$contract, $quantity]) {
+            $cash += $quantity * $contract->multiplier() * $contract->intrinsic($price);
+        }
+
+        return $cash;
     }
 
     /** The suggestion whose legs sit in two expiries. */

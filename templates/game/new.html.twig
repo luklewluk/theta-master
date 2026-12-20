@@ -21,14 +21,14 @@
                 <small data-setup-target="historicalOnly">A real US stock or fund between 2008 and today. Prices are real, dates move to today, and the name is hidden until you end the game. The first start downloads the data, which takes a few seconds.</small>
             </label>
             <label>Goal
-                <select name="goal">
+                <select name="goal" data-setup-target="goal" data-action="setup#planChanged">
                     {% for goal in goals %}
-                        <option value="{{ goal.value }}" {{ goal == config.goal ? 'selected' }}>{{ goal.label }}</option>
+                        <option value="{{ goal.value }}" data-title="{{ goal.title }}" data-deltas="{{ goal.deltas|json_encode }}" {{ goal == config.goal ? 'selected' }}>{{ goal.label(config.direction) }}</option>
                     {% endfor %}
                 </select>
             </label>
             <label>Direction
-                <select name="direction">
+                <select name="direction" data-setup-target="direction" data-action="setup#planChanged">
                     {% for direction in directions %}
                         <option value="{{ direction.value }}" {{ direction == config.direction ? 'selected' }}>{{ direction.label }}</option>
                     {% endfor %}

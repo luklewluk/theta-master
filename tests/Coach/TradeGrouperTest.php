@@ -55,6 +55,19 @@ final class TradeGrouperTest extends TestCase
         self::assertEqualsWithDelta(-$trades[0]->openCash, $trades[0]->maxLoss, 1e-6);
     }
 
+    public function testAShortCallOverAPutSpreadIsAReverseJadeLizard(): void
+    {
+        $game = CoachFixture::game();
+        CoachFixture::open($game, CoachFixture::option($game, OptionRight::Call, 110, 45), -1);
+        CoachFixture::open($game, CoachFixture::option($game, OptionRight::Put, 90, 45), -1);
+        CoachFixture::open($game, CoachFixture::option($game, OptionRight::Put, 87.5, 45), 1);
+
+        [$trade] = TradeGrouper::group(CoachFixture::views($game), $game->snapshot());
+
+        self::assertSame('Reverse jade lizard', $trade->label);
+        self::assertTrue($trade->undefinedRisk);
+    }
+
     public function testAnIronCondorRisksTheWidthMinusTheCredit(): void
     {
         $game = CoachFixture::game();

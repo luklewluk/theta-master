@@ -43,6 +43,8 @@ final class Coach
     public const float IDEA_IV_RANK = 0.30;
     /** Front-month delta of the strike of a calendar that leans with the plan: out of the money, but within reach. */
     public const float CALENDAR_LEAN_DELTA = 0.35;
+    /** Delta of the call sold above the put when the goal is the stock: it earns like an income trade. */
+    public const float ACQUIRE_CALL_DELTA = 0.16;
 
     private readonly float $target;
     private readonly \DateTimeImmutable $entryExpiry;
@@ -425,9 +427,6 @@ final class Coach
             Direction::Bearish === $this->game->direction => OptionRight::Call,
             default => null,
         };
-        if (TradingGoal::Acquire === $goal && Direction::Bearish === $this->game->direction) {
-            $delta = max($delta - 0.15, 0.10);
-        }
 
         $expiry = $this->entryExpiry;
         $rich = $ivRank >= self::IDEA_IV_RANK;
@@ -438,22 +437,47 @@ final class Coach
                 $suggestions[] = $this->idea(Stance::Neutral, \sprintf('Iron condor, shorts at %.2fΔ, wings 10%% out', $delta), $this->condor($delta, self::WIDE_WING), true);
             }
             $suggestions[] = $this->idea(Stance::Defensive, \sprintf('Iron condor, shorts at %.2fΔ, wings 5%% out, half size', $delta), $this->condor($delta, self::WING), true, 0.5);
+        } elseif (TradingGoal::Acquire === $goal) {
+            // The shares are the point: every idea keeps a cash-secured put, and only a buyer who is not bullish sells a call above it.
+            $put = $this->short(OptionRight::Put, $delta);
+            $bullish = Direction::Bullish === $this->game->direction;
+            if ($rich) {
+                $suggestions[] = $bullish
+                    ? $this->idea(Stance::Aggressive, \sprintf('Short put at %.2fΔ', min($delta + 0.10, 0.50)), [$this->short(OptionRight::Put, min($delta + 0.10, 0.50))], false)
+                    : $this->idea(Stance::Aggressive, \sprintf('Strangle: cash-secured put at %.2fΔ, call at %.2fΔ', $delta, self::ACQUIRE_CALL_DELTA), [$put, $this->short(OptionRight::Call, self::ACQUIRE_CALL_DELTA)], false, cashSecured: true);
+                $suggestions[] = $this->idea(Stance::Neutral, \sprintf('Cash-secured put at %.2fΔ', $delta), [$put], false, cashSecured: true);
+            }
+            $lizard = $bullish ? null : $this->lizard($put, OptionRight::Call, self::ACQUIRE_CALL_DELTA);
+            $suggestions[] = null === $lizard
+                ? $this->idea(Stance::Defensive, \sprintf('Cash-secured put at %.2fΔ, half size', $delta), [$put], false, 0.5, cashSecured: true)
+                : $this->idea(Stance::Defensive, \sprintf('Jade lizard: cash-secured put at %.2fΔ, call spread above for no upside risk', $delta), $lizard, false, cashSecured: true);
         } else {
             $name = OptionRight::Put === $side ? 'put' : 'call';
             if ($rich) {
                 $aggressive = min($delta + 0.10, 0.50);
                 $suggestions[] = $this->idea(Stance::Aggressive, \sprintf('Short %s at %.2fΔ', $name, $aggressive), [$this->short($side, $aggressive)], false);
-                $cashSecured = TradingGoal::Acquire === $goal && OptionRight::Put === $side;
-                $suggestions[] = $this->idea(Stance::Neutral, \sprintf('%s at %.2fΔ', $cashSecured ? 'Cash-secured put' : 'Short '.$name, $delta), [$this->short($side, $delta)], false, cashSecured: $cashSecured);
+                $suggestions[] = $this->idea(Stance::Neutral, \sprintf('Short %s at %.2fΔ', $name, $delta), [$this->short($side, $delta)], false);
             }
             $short = $this->short($side, $delta);
             $wing = new OrderLeg(Contract::option($side, StrikeFinder::nearest($this->market, $expiry, $short->contract->strike + (OptionRight::Put === $side ? -1 : 1) * self::WING * $this->market->spot()), $expiry), 1);
             $suggestions[] = $this->idea(Stance::Defensive, \sprintf('%s credit spread, short at %.2fΔ, wing 5%% out', ucfirst($name), $delta), [$short, $wing], true);
+            if ($rich && OptionRight::Call === $side && Direction::Bearish === $this->game->direction) {
+                // The naked call must earn more than the put spread can lose, so it moves nearer the money until it does.
+                foreach (range($delta, 0.50, 0.05) as $callDelta) {
+                    $lizard = $this->lizard($this->short(OptionRight::Call, $callDelta), OptionRight::Put, $delta);
+                    if (null !== $lizard) {
+                        $suggestions[] = $this->idea(Stance::Aggressive, \sprintf('Reverse jade lizard: short call at %.2fΔ, put spread from %.2fΔ, no downside risk', $callDelta, $delta), $lizard, false);
+                        break;
+                    }
+                }
+            }
         }
 
-        $reasons = [$rich
-            ? \sprintf('Buying power is free (%s used) and IV rank is %d: premium is rich.', self::pct($usage), round($ivRank * 100))
-            : \sprintf('IV rank is %d: premium is cheap. A calendar spread is long vega: it gains if IV rises while the stock stays near its strike, and it risks only the debit. Waiting is fine too; if you trade, keep the risk defined.', round($ivRank * 100))];
+        $reasons = [match (true) {
+            $rich => \sprintf('Buying power is free (%s used) and IV rank is %d: premium is rich.', self::pct($usage), round($ivRank * 100)),
+            TradingGoal::Acquire === $goal => \sprintf('IV rank is %d: premium is cheap, and waiting is fine. A cash-secured put still buys the stock below today\'s price.', round($ivRank * 100)),
+            default => \sprintf('IV rank is %d: premium is cheap. A calendar spread is long vega: it gains if IV rises while the stock stays near its strike, and it risks only the debit. Waiting is fine too; if you trade, keep the risk defined.', round($ivRank * 100)),
+        }];
         if (!$rich && TradingGoal::Acquire !== $goal) {
             [$calendar, $blocked] = $this->calendar($side);
             array_unshift($suggestions, $calendar);
@@ -540,6 +564,29 @@ final class Coach
         $legs = array_map(static fn (OrderLeg $leg): OrderLeg => new OrderLeg($leg->contract, $leg->quantity * $quantity), $unit);
 
         return Suggestion::order($stance, \sprintf('%d × %s', $quantity, lcfirst($text)), $legs, $this->market);
+    }
+
+    /**
+     * A naked short with a credit spread of the other right, its long leg as far out as the credit still covers the width.
+     * So a jade lizard (naked put) cannot lose in a rally, and a reverse one (naked call) cannot lose in a crash.
+     *
+     * @return list<OrderLeg>|null null when the credit does not cover even the nearest width
+     */
+    private function lizard(OrderLeg $naked, OptionRight $right, float $delta): ?array
+    {
+        $short = $this->short($right, $delta);
+        $call = OptionRight::Call === $right;
+        $beyond = array_values(array_filter($this->market->strikes($this->entryExpiry), static fn (float $strike): bool => $call ? $strike > $short->contract->strike : $strike < $short->contract->strike));
+        $covered = null;
+        foreach ($call ? $beyond : array_reverse($beyond) as $strike) {
+            $legs = [$naked, $short, new OrderLeg(Contract::option($right, $strike, $this->entryExpiry), 1)];
+            if (Suggestion::price($legs, $this->market) < abs($strike - $short->contract->strike) * Contract::MULTIPLIER) {
+                break;
+            }
+            $covered = $legs;
+        }
+
+        return $covered;
     }
 
     private function short(OptionRight $right, float $delta): OrderLeg
