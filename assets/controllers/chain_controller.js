@@ -174,6 +174,7 @@ export default class extends Controller {
         if (offset !== 0) {
             this.sendMoves(group, offset);
         } else {
+            this.preview([]);
             this.renderChips(this.legs);
         }
     }
@@ -181,6 +182,7 @@ export default class extends Controller {
     dragKeyDown(event) {
         if (event.key === 'Escape') {
             this.endDrag();
+            this.preview([]);
             this.renderChips(this.legs);
         }
     }
@@ -213,6 +215,7 @@ export default class extends Controller {
             return;
         }
         this.drag.offset = offset;
+        this.preview(offset === 0 ? [] : this.moves(this.drag.group, offset));
         const moved = new Map(this.moves(this.drag.group, offset).map(({ from, to }) => [from, to]));
         const preview = this.legs.map((leg) => ({ ...leg, contract: moved.get(leg.contract) ?? leg.contract }));
         this.renderChips(preview, offset === 0 ? [] : this.drag.group);
@@ -302,6 +305,11 @@ export default class extends Controller {
 
             return { from: leg.contract, to: contractKey(parsed.type, parsed.expiry, Number(rows[this.rowIndex(leg.contract) + offset].dataset.strike)) };
         });
+    }
+
+    /* Lets the ticket show the order as it would be after the drag, before the release. */
+    preview(moves) {
+        window.dispatchEvent(new CustomEvent('ticket:preview', { detail: { moves } }));
     }
 
     sendMoves(group, offset) {

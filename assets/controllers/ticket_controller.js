@@ -3,18 +3,27 @@ import * as Turbo from '@hotwired/turbo';
 import { mount, payoffOption } from '../lib/charts.js';
 import { contractKey, errorMessage, money, num, parseContract, pct, postJson, strikeText, vol } from '../lib/format.js';
 
+const ANALYSIS_DELAY = 200;
+/* Short, so the numbers follow a drag in the chain after a brief pause on a strike. */
+const PREVIEW_DELAY = 80;
+const CACHE_SIZE = 50;
+
 /*
  * Multi-leg order ticket. Legs are { contract, quantity } with a signed quantity.
  * Every change asks the server for quotes, greeks, margin and the P&L curve.
  */
 export default class extends Controller {
-    static targets = ['legs', 'empty', 'clear', 'result', 'figures', 'greeks', 'chart', 'withPortfolio', 'error', 'submit',
+    static targets = ['legs', 'empty', 'clear', 'result', 'figures', 'greeks', 'chart', 'withPortfolio', 'error', 'submit', 'previewLabel',
         'builder', 'strategy', 'frontExpiry', 'backExpiry', 'backExpiryField', 'center', 'width', 'quantity'];
 
     static values = { analyzeUrl: String, orderUrl: String, strategyUrl: String, expiries: Array, ticker: String, spot: Number, active: Boolean };
 
     connect() {
         this.legs = [];
+        // Legs shown while a leg is dragged in the chain, before the release commits them. Null otherwise.
+        this.previewLegs = null;
+        // Analyses of this page's market, by legs. A sent order or a new day reloads the page and empties it.
+        this.cache = new Map();
         this.quotes = {};
         this.analysis = null;
         this.fillCenterStrikes();
@@ -42,14 +51,32 @@ export default class extends Controller {
     }
 
     move(event) {
-        const targets = new Map(event.detail.moves.map(({ from, to }) => [from, to]));
+        this.legs = this.applyMoves(this.legs, event.detail.moves);
+        this.changed();
+    }
+
+    /* Shows the legs as they would be after a drag in the chain, without changing the order. No moves: back to the order. */
+    preview(event) {
+        const { moves } = event.detail;
+        this.previewLegs = moves.length > 0 ? this.applyMoves(this.legs, moves) : null;
+        this.render();
+        this.scheduleAnalysis(PREVIEW_DELAY);
+    }
+
+    /* Legs moved to other contracts. Legs that land on the same contract add up. */
+    applyMoves(legs, moves) {
+        const targets = new Map(moves.map(({ from, to }) => [from, to]));
         const merged = new Map();
-        this.legs.forEach((leg) => {
+        legs.forEach((leg) => {
             const contract = targets.get(leg.contract) ?? leg.contract;
             merged.set(contract, (merged.get(contract) ?? 0) + leg.quantity);
         });
-        this.legs = [...merged].filter(([, quantity]) => quantity !== 0).map(([contract, quantity]) => ({ contract, quantity }));
-        this.changed();
+
+        return [...merged].filter(([, quantity]) => quantity !== 0).map(([contract, quantity]) => ({ contract, quantity }));
+    }
+
+    shown() {
+        return this.previewLegs ?? this.legs;
     }
 
     /* Tells the chain which legs to draw. */
@@ -124,12 +151,19 @@ export default class extends Controller {
     // Leg editing
 
     changed() {
+        this.previewLegs = null;
         this.render();
         this.analyze();
     }
 
     render() {
-        this.legsTarget.replaceChildren(...this.legs.map((leg, index) => this.legRow(leg, index)));
+        const preview = this.previewLegs !== null;
+        this.element.classList.toggle('is-preview', preview);
+        this.previewLabelTarget.hidden = !preview;
+        if (preview) {
+            this.submitTarget.disabled = true;
+        }
+        this.legsTarget.replaceChildren(...this.shown().map((leg, index) => this.legRow(leg, index)));
         const empty = this.legs.length === 0;
         this.emptyTarget.hidden = !empty;
         this.clearTarget.hidden = empty;
@@ -246,21 +280,42 @@ export default class extends Controller {
 
     // Analysis and submission
 
+    /* Also the action of the "with my positions" box, which passes an event: the delay is not a parameter here. */
     analyze() {
+        this.scheduleAnalysis(ANALYSIS_DELAY);
+    }
+
+    scheduleAnalysis(delay) {
         clearTimeout(this.timer);
-        if (this.legs.length === 0) {
+        if (this.shown().length === 0) {
             return;
         }
-        this.timer = setTimeout(() => this.fetchAnalysis(), 200);
+        const cached = this.cache.get(this.cacheKey(this.shown()));
+        if (cached) {
+            this.showAnalysis(cached);
+            return;
+        }
+        this.timer = setTimeout(() => this.fetchAnalysis(), delay);
+    }
+
+    cacheKey(legs) {
+        return JSON.stringify({ legs, includePortfolio: this.withPortfolioTarget.checked });
     }
 
     async fetchAnalysis() {
-        const legs = this.legs.map((l) => ({ ...l }));
+        const legs = this.shown().map((l) => ({ ...l }));
+        const key = this.cacheKey(legs);
         const result = await postJson(this.analyzeUrlValue, {
             legs,
             includePortfolio: this.withPortfolioTarget.checked,
         });
-        if (JSON.stringify(legs) !== JSON.stringify(this.legs)) {
+        if (result.ok) {
+            this.cache.set(key, result.data);
+            if (this.cache.size > CACHE_SIZE) {
+                this.cache.delete(this.cache.keys().next().value);
+            }
+        }
+        if (key !== this.cacheKey(this.shown())) {
             return;
         }
         if (!result.ok) {
@@ -268,8 +323,10 @@ export default class extends Controller {
             this.submitTarget.disabled = true;
             return;
         }
+        this.showAnalysis(result.data);
+    }
 
-        const data = result.data;
+    showAnalysis(data) {
         this.quotes = Object.fromEntries(data.legs.map((l) => [l.contract, l]));
         this.render();
         this.showResult(data);
@@ -313,7 +370,7 @@ export default class extends Controller {
         } else {
             this.errorTarget.hidden = true;
         }
-        this.submitTarget.disabled = !this.activeValue || Boolean(order.rejection);
+        this.submitTarget.disabled = !this.activeValue || Boolean(order.rejection) || this.previewLegs !== null;
         this.submitTarget.textContent = `Send order, ${credit ? 'credit' : 'debit'} ${money(Math.abs(order.netCash))}`;
         this.submitTarget.classList.toggle('credit', credit);
     }

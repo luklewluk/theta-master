@@ -289,7 +289,10 @@ body.is-dragging, body.is-dragging * { cursor: grabbing !important; user-select:
 
 /* Ticket */
 .ticket { display: grid; gap: 0.75rem; }
-.ticket-head { display: flex; justify-content: space-between; align-items: baseline; }
+.ticket-head { display: flex; justify-content: space-between; align-items: baseline; gap: 0.75rem; }
+.ticket-preview { margin-right: auto; font-size: var(--step--1); font-weight: 700; color: var(--buy); }
+/* The numbers of a drag in progress, not of the order yet. */
+.ticket.is-preview .ticket-figures, .ticket.is-preview .chart-payoff { outline: 1px dashed var(--rule); outline-offset: 4px; }
 .builder { border: 1px solid var(--rule); border-radius: var(--radius); padding: 0.5rem 0.75rem; }
 .builder summary { cursor: pointer; font-weight: 600; }
 .builder-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem 0.75rem; margin-top: 0.6rem; font-size: var(--step--1); }

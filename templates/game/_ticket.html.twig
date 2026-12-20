@@ -7,9 +7,10 @@
          data-ticket-ticker-value="{{ game.ticker }}"
          data-ticket-spot-value="{{ market.spot }}"
          data-ticket-active-value="{{ game.isActive ? 'true' : 'false' }}"
-         data-action="ticket:add@window->ticket#add ticket:load@window->ticket#load ticket:move@window->ticket#move chain:ready@window->ticket#broadcast">
+         data-action="ticket:add@window->ticket#add ticket:load@window->ticket#load ticket:move@window->ticket#move ticket:preview@window->ticket#preview chain:ready@window->ticket#broadcast">
     <div class="ticket-head">
         <h2 id="ticket-title" class="sheet-title">Order ticket</h2>
+        <span class="ticket-preview" data-ticket-target="previewLabel" role="status" hidden>Preview: release to apply</span>
         <button type="button" class="link" data-action="ticket#clear" data-ticket-target="clear" hidden>Clear</button>
     </div>
 
