@@ -71,7 +71,7 @@ The tests of historical games use fake market data (`tests/Support/HistoryRespon
 
 ## Deployment
 
-GitHub Actions runs the tests on every push and pull request. After the tests pass on `master`, the workflow deploys the app to a server with nginx and PHP-FPM, using [Deployer](https://deployer.org). [DEPLOYMENT.md](DEPLOYMENT.md) describes the server setup and the GitHub settings.
+GitHub Actions runs the tests on every push and pull request. After the tests pass on `master`, the workflow deploys the app to a server with nginx and PHP-FPM, using [Deployer](https://deployer.org) (`deploy.php`). The server details are secrets of the GitHub Environment `deployment`, and the repository variable `DEPLOY_ENABLED` switches deployment on.
 
 ## Market data for historical games
 

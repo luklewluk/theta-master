@@ -10,8 +10,8 @@
  *
  *   DEPLOY_HOST=… DEPLOY_USER=… DEPLOY_PATH=… dep deploy prod
  *
- * Server preparation, the PHP-FPM pool and the nginx vhost: DEPLOYMENT.md and
- * the examples in deploy/.
+ * The server serves <deploy path>/current/public through nginx and PHP-FPM, and
+ * holds <deploy path>/shared/.env.local with APP_ENV=prod and APP_SECRET.
  */
 
 declare(strict_types=1);
