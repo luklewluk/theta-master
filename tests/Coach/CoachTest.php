@@ -53,6 +53,36 @@ final class CoachTest extends TestCase
         self::assertEquals(StrikeFinder::expiryNear($game->snapshot(), Coach::ENTRY_DTE), Contract::fromKey($reopen[1]['contract'])->expiry);
     }
 
+    public function testAnAcquirersStrangleReopensItsCallAtTheIncomeDelta(): void
+    {
+        $game = CoachFixture::game(TradingGoal::Acquire, Direction::Bearish);
+        $put = $this->putAtDelta($game, 0.30, 30);
+        $call = $this->callAtDelta($game, Coach::ACQUIRE_CALL_DELTA, 30);
+        $this->sellAtProfit($game, $put, 1, 0.55);
+        $this->sellAtProfit($game, $call, 1, 0.55);
+
+        $reopen = $this->stance($this->review($game)->items[1], Stance::Aggressive);
+
+        self::assertStringContainsString('the put at 0.30Δ and the call at 0.16Δ', $reopen->text);
+        $entry = StrikeFinder::expiryNear($game->snapshot(), Coach::ENTRY_DTE);
+        self::assertContains(['contract' => Contract::option(OptionRight::Put, StrikeFinder::byDelta($game->snapshot(), OptionRight::Put, $entry, 0.30), $entry)->key(), 'quantity' => -1], $reopen->legs);
+        self::assertContains(['contract' => Contract::option(OptionRight::Call, StrikeFinder::byDelta($game->snapshot(), OptionRight::Call, $entry, Coach::ACQUIRE_CALL_DELTA), $entry)->key(), 'quantity' => -1], $reopen->legs);
+    }
+
+    public function testAnAcquirersRecenterMovesTheUntestedCallToTheIncomeDelta(): void
+    {
+        $game = CoachFixture::game(TradingGoal::Acquire, Direction::Bearish);
+        CoachFixture::open($game, CoachFixture::option($game, OptionRight::Put, 105, 15), -1);
+        CoachFixture::open($game, $this->callAtDelta($game, Coach::ACQUIRE_CALL_DELTA, 15), -1);
+
+        $recenter = $this->suggestion($this->review($game)->items[1], 'Roll out to');
+
+        self::assertNotNull($recenter);
+        self::assertStringEndsWith('move the untested side to 0.16Δ', $recenter->text);
+        $entry = StrikeFinder::expiryNear($game->snapshot(), Coach::ENTRY_DTE);
+        self::assertContains(['contract' => Contract::option(OptionRight::Call, StrikeFinder::byDelta($game->snapshot(), OptionRight::Call, $entry, Coach::ACQUIRE_CALL_DELTA), $entry)->key(), 'quantity' => -1], $recenter->legs);
+    }
+
     public function testATestedPutInside21DaysIsRedAndRollsForACredit(): void
     {
         $game = CoachFixture::game();
@@ -650,6 +680,13 @@ final class CoachTest extends TestCase
         $expiry = CoachFixture::expiry($game, $days);
 
         return Contract::option(OptionRight::Put, StrikeFinder::byDelta($game->snapshot(), OptionRight::Put, $expiry, $delta), $expiry);
+    }
+
+    private function callAtDelta(Game $game, float $delta, int $days): Contract
+    {
+        $expiry = CoachFixture::expiry($game, $days);
+
+        return Contract::option(OptionRight::Call, StrikeFinder::byDelta($game->snapshot(), OptionRight::Call, $expiry, $delta), $expiry);
     }
 
     /**

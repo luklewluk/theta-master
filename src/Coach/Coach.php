@@ -333,7 +333,7 @@ final class Coach
 
         if ($profit >= $profitTarget) {
             $findings[] = [Flag::Yellow, \sprintf('%s of the max profit is in: take it and free the buying power.', self::pct($profit)), array_filter([
-                $this->order(Stance::Aggressive, \sprintf('Close and reopen at %s, shorts at %.2fΔ', $this->entryExpiry->format('M j'), $this->target), $this->reopen($trade)),
+                $this->order(Stance::Aggressive, \sprintf('Close and reopen at %s, %s', $this->entryExpiry->format('M j'), $this->shortDeltas($trade)), $this->reopen($trade)),
                 $this->close(Stance::Neutral, $trade),
             ])];
         }
@@ -792,6 +792,25 @@ final class Coach
     }
 
     /**
+     * The delta to sell a short of this right at. An acquirer sells the call only for extra income above the put, so the
+     * call keeps the delta of the strangle and jade lizard ideas.
+     */
+    private function targetFor(OptionRight $right): float
+    {
+        return TradingGoal::Acquire === $this->game->goal && OptionRight::Call === $right ? self::ACQUIRE_CALL_DELTA : $this->target;
+    }
+
+    private function shortDeltas(Trade $trade): string
+    {
+        $rights = array_unique(array_map(static fn (PositionView $view): string => $view->position->contract->right->value, $trade->shorts()));
+        if (2 === \count($rights) && $this->targetFor(OptionRight::Put) !== $this->targetFor(OptionRight::Call)) {
+            return \sprintf('the put at %.2fΔ and the call at %.2fΔ', $this->targetFor(OptionRight::Put), $this->targetFor(OptionRight::Call));
+        }
+
+        return \sprintf('shorts at %.2fΔ', [] === $rights ? $this->target : $this->targetFor(OptionRight::from(reset($rights))));
+    }
+
+    /**
      * Rolls a two-sided trade out to about 45 DTE: the tested side keeps its strike, the untested side moves to the target delta.
      *
      * @param list<PositionView> $tested
@@ -806,15 +825,16 @@ final class Coach
         foreach ($tested as $view) {
             $legs[] = new OrderLeg(Contract::option($view->position->contract->right, StrikeFinder::nearest($this->market, $this->entryExpiry, $view->position->contract->strike), $this->entryExpiry), $view->position->quantity);
         }
+        $target = $this->targetFor($untested[0]->position->contract->right);
         foreach ($untested as $view) {
             $right = $view->position->contract->right;
-            $legs[] = new OrderLeg(Contract::option($right, StrikeFinder::byDelta($this->market, $right, $this->entryExpiry, $this->target), $this->entryExpiry), $view->position->quantity);
+            $legs[] = new OrderLeg(Contract::option($right, StrikeFinder::byDelta($this->market, $right, $this->entryExpiry, $target), $this->entryExpiry), $view->position->quantity);
         }
         if (Suggestion::price($legs, $this->market) <= 0) {
             return null;
         }
 
-        return Suggestion::order(Stance::Aggressive, \sprintf('Roll out to %s, and move the untested side to %.2fΔ', $this->entryExpiry->format('M j'), $this->target), $legs, $this->market);
+        return Suggestion::order(Stance::Aggressive, \sprintf('Roll out to %s, and move the untested side to %.2fΔ', $this->entryExpiry->format('M j'), $target), $legs, $this->market);
     }
 
     /**
@@ -831,7 +851,7 @@ final class Coach
         $shortStrikes = [];
         foreach ($trade->shorts() as $view) {
             $right = $view->position->contract->right;
-            $shortStrikes[$right->value] ??= [$view->position->contract->strike, StrikeFinder::byDelta($this->market, $right, $this->entryExpiry, $this->target)];
+            $shortStrikes[$right->value] ??= [$view->position->contract->strike, StrikeFinder::byDelta($this->market, $right, $this->entryExpiry, $this->targetFor($right))];
             $legs[] = new OrderLeg(Contract::option($right, $shortStrikes[$right->value][1], $this->entryExpiry), $view->position->quantity);
         }
         foreach ($trade->longs() as $view) {
@@ -956,7 +976,10 @@ final class Coach
      */
     private function tested(Trade $trade): array
     {
-        $threshold = max(self::TESTED_DELTA, $this->target + 0.15);
+        $threshold = [];
+        foreach (OptionRight::cases() as $right) {
+            $threshold[$right->value] = max(self::TESTED_DELTA, $this->targetFor($right) + 0.15);
+        }
         // Calls covered by shares (puts by short shares) are not at risk when the stock moves through them.
         $covered = match (true) {
             null === $trade->shares => null,
@@ -969,7 +992,7 @@ final class Coach
         $credit = $straddle ? $trade->openCash / (Contract::MULTIPLIER * max(1, $this->contracts($trade->shorts(OptionRight::Call)))) : 0.0;
 
         return array_values(array_filter($trade->shorts(), static fn (PositionView $view): bool => $view->position->contract->right !== $covered
-            && ($straddle ? $view->quote->intrinsic > $credit : $view->quote->intrinsic > 0 || abs($view->quote->greeks->delta) >= $threshold)));
+            && ($straddle ? $view->quote->intrinsic > $credit : $view->quote->intrinsic > 0 || abs($view->quote->greeks->delta) >= $threshold[$view->position->contract->right->value])));
     }
 
     /**
@@ -1008,7 +1031,7 @@ final class Coach
         $delta = abs($tested[0]->quote->greeks->delta);
         if ($delta < 0.50) {
             // Halfway: more credit and less delta, without turning the trade into a straddle.
-            $closer = max($this->target + 0.05, $delta / 2);
+            $closer = max($this->targetFor($untested[0]->position->contract->right) + 0.05, $delta / 2);
 
             return [$this->order(Stance::Aggressive, \sprintf('Roll the untested %s to %.2fΔ for more credit', $this->untestedName($untested), $closer), $this->moveShorts($untested, $trade->expiry, $closer))];
         }
