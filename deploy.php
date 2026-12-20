@@ -45,7 +45,7 @@ set('keep_releases', 3);
 // PHP-FPM runs as the deploy user, which therefore already owns var/.
 set('writable_mode', 'skip');
 
-set('bin/php', fn (): string => fromEnv('DEPLOY_PHP', '/usr/bin/php8.4'));
+set('bin/php', fn (): string => fromEnv('DEPLOY_PHP', '/usr/bin/php8.5'));
 // Composer wherever the server has it (/usr/bin from a package, /usr/local/bin
 // from the installer), run with the PHP chosen above.
 set('bin/composer', fn (): string => fromEnv('DEPLOY_COMPOSER', '{{bin/php}} '.which('composer')));

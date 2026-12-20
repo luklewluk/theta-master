@@ -53,6 +53,7 @@ final class GameFlowTest extends WebTestCase
         self::assertSelectorExists('.chain [data-chain-target="fitNote"][hidden]');
         self::assertSelectorExists('details.charts:not([open]) #chart-price', 'the charts start collapsed: the price chart zooms on the wheel');
         self::assertSelectorTextContains('details.charts > summary', 'Charts');
+        self::assertStringStartsWith('/assets/images/logo-', $crawler->filter('link[rel="icon"][type="image/svg+xml"]')->attr('href'));
         $expiry = $crawler->filter('.expiry')->eq(3)->attr('href');
         parse_str(parse_url($expiry, \PHP_URL_QUERY), $query);
 

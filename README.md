@@ -1,3 +1,5 @@
+<img src="assets/images/logo.svg" width="72" alt="">
+
 # Theta Master
 
 Theta Master is a browser game to practise options trading strategies. One round is one trading day. You trade American options on a made-up stock, or on a replay of a real stock whose name stays hidden until the game ends. A coach reviews each trade and suggests what to do next.
@@ -27,7 +29,7 @@ Keyboard shortcuts: N for next day, W for +1 week, E for next expiry, T to show 
 
 ## Requirements
 
-- PHP 8.4 or later
+- PHP 8.5 or later
 - Composer
 - The [Symfony CLI](https://symfony.com/download) (optional)
 
