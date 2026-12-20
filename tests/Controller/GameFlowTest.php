@@ -85,7 +85,7 @@ final class GameFlowTest extends WebTestCase
         self::assertTrue($order['filled']);
 
         $this->client->request('POST', '/advance', ['mode' => 'day']);
-        self::assertResponseRedirects('/?report=1');
+        self::assertResponseRedirects('/');
         $this->client->followRedirect();
         self::assertSelectorExists('.report');
         self::assertSelectorTextContains('.tape-figures', 'Trading day');
@@ -96,9 +96,9 @@ final class GameFlowTest extends WebTestCase
         self::assertTrue($this->json('/api/order', ['legs' => $roll['legs']])['filled']);
 
         $this->client->request('POST', '/advance', ['mode' => 'expiry']);
-        self::assertResponseRedirects('/?report=1');
+        self::assertResponseRedirects('/');
         $this->client->request('POST', '/advance', ['mode' => 'week']);
-        self::assertResponseRedirects('/?report=1');
+        self::assertResponseRedirects('/');
         $this->client->followRedirect();
         self::assertResponseIsSuccessful();
     }
@@ -115,6 +115,23 @@ final class GameFlowTest extends WebTestCase
         $rows->each(static function ($row): void {
             self::assertEqualsWithDelta((float) $row->filter('.strike-col')->text(), (float) $row->attr('data-strike'), 1e-9);
         });
+    }
+
+    public function testTheDayReportShowsOnceAfterADay(): void
+    {
+        $this->startGame();
+        $this->client->request('POST', '/advance', ['mode' => 'day']);
+        $crawler = $this->client->followRedirect();
+        self::assertSelectorExists('.report');
+        $page = $this->client->getRequest()->getUri();
+
+        $put = $crawler->filter('.quote-bid button')->last()->attr('data-contract');
+        self::assertTrue($this->json('/api/order', ['legs' => [['contract' => $put, 'quantity' => -1]]])['filled']);
+        // The ticket reloads the page it is on after an order.
+        $this->client->request('GET', $page);
+
+        self::assertSelectorTextContains('.notice-ok', 'Order #1');
+        self::assertSelectorNotExists('.report', 'the report would read as if the day passed after the order');
     }
 
     public function testRefusesAnOrderOverBuyingPower(): void

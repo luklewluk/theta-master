@@ -23,7 +23,7 @@
             {% elseif game.marginCallDay is not null %}
                 <p class="notice notice-alert" role="alert">Margin call: the requirement of {{ account.margin|money }} is above net liquidation of {{ account.netLiq|money }}. Close or hedge positions before the next close, or the desk liquidates them.</p>
             {% endif %}
-            {% if app.request.query.has('report') and game.lastReport %}
+            {% if app.flashes('day_report') is not empty and game.lastReport %}
                 {{ include('game/_report.html.twig', {report: game.lastReport}) }}
             {% endif %}
         </div>

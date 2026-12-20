@@ -113,7 +113,9 @@ final class GameController extends AbstractController
 
         $this->engine->advance($game, $input->days());
         $this->storage->save($game);
+        // Shown once: the page reloads after an order, and the report would then read as if the day passed after it.
+        $this->addFlash('day_report', true);
 
-        return $this->redirectToRoute('app_dashboard', ['report' => 1], Response::HTTP_SEE_OTHER);
+        return $this->redirectToRoute('app_dashboard', status: Response::HTTP_SEE_OTHER);
     }
 }
