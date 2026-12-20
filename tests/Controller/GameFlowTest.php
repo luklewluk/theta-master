@@ -68,6 +68,7 @@ final class GameFlowTest extends WebTestCase
         self::assertSelectorTextContains('details.charts > summary', 'Charts');
         self::assertSelectorExists('.desk-main footer a[href="https://github.com/luklewluk/theta-master"]', 'the link stays clear of the order ticket panel');
         self::assertStringStartsWith('/assets/images/logo-', $crawler->filter('link[rel="icon"][type="image/svg+xml"]')->attr('href'));
+        self::assertStringStartsWith('/assets/images/favicon-32-', $crawler->filter('link[rel="icon"][type="image/png"][sizes="32x32"]')->attr('href'), 'Safari shows no SVG favicon in its tabs');
         $expiry = $crawler->filter('.expiry')->eq(3)->attr('href');
         parse_str(parse_url($expiry, \PHP_URL_QUERY), $query);
 

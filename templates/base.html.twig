@@ -17,6 +17,8 @@
         <meta property="og:image:height" content="630">
         <meta property="og:image:alt" content="The Theta Master logo: the letter theta with a time-decay curve">
         <meta name="twitter:card" content="summary_large_image">
+        {# Safari shows no SVG favicon in its tabs and takes the PNG; the other browsers prefer the SVG. #}
+        <link rel="icon" href="{{ asset('images/favicon-32.png') }}" type="image/png" sizes="32x32">
         <link rel="icon" href="{{ asset('images/logo.svg') }}" type="image/svg+xml">
         <link rel="apple-touch-icon" href="{{ asset('images/apple-touch-icon.png') }}">
         <link rel="preconnect" href="https://fonts.googleapis.com">
