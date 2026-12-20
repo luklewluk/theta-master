@@ -164,7 +164,7 @@ final class DashboardBuilder
     /**
      * The real stock and period of a historical game that is over.
      *
-     * @return array{name: string, symbol: string, from: \DateTimeImmutable, to: \DateTimeImmutable, startPrice: float, endPrice: float, change: float, vixLow: float, vixHigh: float, dates: list<string>}|null
+     * @return array{name: string, symbol: string, from: \DateTimeImmutable, to: \DateTimeImmutable, startPrice: float, endPrice: float, change: float, vixLow: float, vixHigh: float, priceScale: float, dates: list<string>}|null
      */
     private function reveal(Game $game): ?array
     {
@@ -187,6 +187,7 @@ final class DashboardBuilder
             'change' => $data->close[$end] / $data->close[$start] - 1,
             'vixLow' => min($vix),
             'vixHigh' => max($vix),
+            'priceScale' => $scenario->priceScale,
             'dates' => \array_slice($data->dates, $end - $game->history->count() + 1, $game->history->count()),
         ];
     }

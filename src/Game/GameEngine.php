@@ -49,7 +49,7 @@ final class GameEngine
         }
         $params = MarketParameters::random($rng, $config->volatility->baseVol($rng), $config->riskFreeRate / 100, $config->dividendYield / 100, $config->earnings);
         [$ticker, $company] = NameGenerator::generate($rng);
-        $startingPrice = $config->startingPrice ?? round(exp($rng->uniform(log(25), log(400))), 2);
+        $startingPrice = $config->startingPrice ?? round(exp($rng->uniform(log(50), log(400))), 2);
 
         $today = TradingCalendar::onOrBefore(TradingCalendar::date($this->clock->now()->format('Y-m-d')));
         $state = $this->simulator->initialState(TradingCalendar::addTradingDays($today, -self::PRE_HISTORY_DAYS), 100.0, $params, $rng);
@@ -121,7 +121,8 @@ final class GameEngine
             return;
         }
         $data = $this->repository->load($game->scenario->symbol);
-        $game->log('info', sprintf('It was %s (%s), from %s to %s.', $game->scenario->name, $game->scenario->symbol, $game->scenario->startDate, $data->dates[$game->scenario->startIndex + $game->day]));
+        $scale = $game->scenario->priceScale > 1 ? sprintf(' Prices in the game were %d times the real ones.', $game->scenario->priceScale) : '';
+        $game->log('info', sprintf('It was %s (%s), from %s to %s.%s', $game->scenario->name, $game->scenario->symbol, $game->scenario->startDate, $data->dates[$game->scenario->startIndex + $game->day], $scale));
     }
 
     /**
@@ -244,7 +245,7 @@ final class GameEngine
         if (null === $game->scenario) {
             $result = $this->simulator->step($previous, $game->params, $game->rng, $game->ticker);
         } else {
-            $data = $this->repository->load($game->scenario->symbol);
+            $data = $this->repository->load($game->scenario->symbol)->scaled($game->scenario->priceScale);
             $result = HistoricalMarket::day($data, $game->scenario->startIndex + $game->day + 1, TradingCalendar::next($previous->date), $game->ticker);
         }
         $game->previousMarket = $previous;

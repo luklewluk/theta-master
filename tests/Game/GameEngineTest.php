@@ -8,8 +8,10 @@ use App\Game\GameEngine;
 use App\Game\GameStatus;
 use App\Game\MarketSource;
 use App\Game\VolatilityLevel;
+use App\History\ScenarioPicker;
 use App\History\ScenarioRepository;
 use App\Tests\Support\HistoryFixture;
+use App\Tests\Support\HistoryResponses;
 use App\Trading\Contract;
 use App\Trading\OrderLeg;
 use PHPUnit\Framework\TestCase;
@@ -192,6 +194,32 @@ final class GameEngineTest extends TestCase
         self::assertNotSame($scenario->symbol, $game->ticker);
         self::assertFalse($game->isRevealed());
         self::assertStringNotContainsString($scenario->symbol, implode(' ', array_map(static fn ($entry): string => $entry->message, $game->log)));
+    }
+
+    public function testACheapHistoricalStockStartsAtFiftyOrMore(): void
+    {
+        $repository = HistoryFixture::repository(new HistoryResponses(0.01));
+        $engine = new GameEngine(new MockClock('2027-01-06 18:00:00'), HistoryFixture::picker($repository), $repository);
+        $game = $engine->newGame($this->historicalConfig());
+        $raw = $repository->load($game->scenario->symbol);
+        $start = $game->scenario->startIndex;
+
+        self::assertGreaterThanOrEqual(ScenarioPicker::MIN_PRICE, $game->market->spot);
+        $engine->advance($game, 1);
+        self::assertEqualsWithDelta($raw->close[$start + 1] * $game->scenario->priceScale, $game->market->spot, 1e-9);
+
+        $engine->end($game);
+        self::assertStringContainsString(\sprintf('Prices in the game were %d times the real ones.', $game->scenario->priceScale), end($game->log)->message);
+    }
+
+    public function testARandomSimulatedStartIsFiftyOrMore(): void
+    {
+        foreach (range(1, 20) as $seed) {
+            $config = $this->config(startingPrice: null);
+            $config->seed = $seed;
+
+            self::assertGreaterThanOrEqual(50.0, $this->engine->newGame($config)->market->spot);
+        }
     }
 
     public function testHistoricalGameReplaysTheRealCloses(): void

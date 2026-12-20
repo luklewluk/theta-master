@@ -33,6 +33,19 @@ final readonly class ScenarioData
     ) {
     }
 
+    /**
+     * The same history with every price multiplied by the factor.
+     */
+    public function scaled(float $factor): self
+    {
+        if (1.0 === $factor) {
+            return $this;
+        }
+        $scale = static fn (array $prices): array => array_map(static fn (float $price): float => $price * $factor, $prices);
+
+        return new self($this->symbol, $this->dates, $scale($this->open), $scale($this->high), $scale($this->low), $scale($this->close), $this->benchmark, $this->vols, $this->volOfVol, $this->skew);
+    }
+
     public function count(): int
     {
         return \count($this->dates);

@@ -10,7 +10,7 @@ Play it at **https://thetamaster.coderoll.cc**. The game needs no account.
 
 ## Features
 
-- **Two kinds of market.** The simulated market has volatility regimes, jumps and earnings reports. The historical market replays one of 42 large US stocks and funds, from about 2008 to today, with real daily prices on a shifted calendar. The stock gets a made-up name in its real sector, such as "Technologies" or "Restaurants", and "End game" shows which stock it was.
+- **Two kinds of market.** The simulated market has volatility regimes, jumps and earnings reports. The historical market replays one of 42 large US stocks and funds, from about 2008 to today, with real daily prices on a shifted calendar. The stock gets a made-up name in its real sector, such as "Technologies" or "Restaurants", and "End game" shows which stock it was. A stock that starts below $50 has all its prices multiplied by 10, 100 or 1000.
 - **American options with every greek**, from delta to ultima. Prices follow a volatility smile with skew, and a term structure in contango or backwardation.
 - **Option chain** with weekly and monthly expiries. Click a bid to sell or an ask to buy. Drag a leg to another strike. Pick the greek columns you want.
 - **Order ticket** for orders with several legs, typed in or built from 38 strategies (spreads, straddles, strangles, iron condors, butterflies, calendars, collars...). It shows the net price, margin, maximum profit and loss, breakevens, probability of profit and a payoff chart.

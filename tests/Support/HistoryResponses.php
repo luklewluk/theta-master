@@ -25,6 +25,14 @@ final class HistoryResponses
     /** @var list<string> */
     public array $requests = [];
 
+    /**
+     * @param float $priceFactor multiplies every price, to make a cheap stock
+     */
+    public function __construct(
+        private readonly float $priceFactor = 1.0,
+    ) {
+    }
+
     public function __invoke(string $method, string $url): ResponseInterface
     {
         $this->requests[] = $url;
@@ -32,7 +40,7 @@ final class HistoryResponses
             return new MockResponse('', ['http_code' => 500]);
         }
         if (preg_match('#/chart/([A-Z.]+)\?#', $url, $match)) {
-            return new MockResponse(self::yahoo($match[1]));
+            return new MockResponse($this->yahoo($match[1]));
         }
         if (preg_match('#/([A-Z0-9]+)_History\.csv$#', $url, $match)) {
             return new MockResponse(self::cboe($match[1]));
@@ -64,11 +72,11 @@ final class HistoryResponses
         return $vol ** 2;
     }
 
-    private static function yahoo(string $symbol): string
+    private function yahoo(string $symbol): string
     {
         $rng = new Rng(crc32($symbol));
         $vol = 'SPY' === $symbol ? 0.18 : 0.3;
-        $close = 50.0 + crc32($symbol) % 200;
+        $close = (50.0 + crc32($symbol) % 200) * $this->priceFactor;
         $timestamps = $quote = [];
         foreach (self::dates() as $i => $date) {
             $previous = $close;

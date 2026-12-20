@@ -5,6 +5,7 @@
         The stock went from {{ reveal.startPrice|money }} to {{ reveal.endPrice|money }}
         (<span class="tone-{{ reveal.change|tone }}">{{ reveal.change|pct(1, true) }}</span>),
         and the VIX ranged from {{ reveal.vixLow|number_format(1) }} to {{ reveal.vixHigh|number_format(1) }}.
+        {% if reveal.priceScale > 1 %}Prices in the game were {{ reveal.priceScale|number_format }} times the real ones.{% endif %}
         The charts now show the real dates.
     </p>
 </div>

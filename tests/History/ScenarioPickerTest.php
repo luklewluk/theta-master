@@ -37,6 +37,25 @@ final class ScenarioPickerTest extends TestCase
         }
     }
 
+    public function testACheapStartIsScaledByAPowerOfTen(): void
+    {
+        self::assertSame(100.0, ScenarioPicker::priceScale(0.69));
+        self::assertSame(10.0, ScenarioPicker::priceScale(17.45));
+        self::assertSame(10.0, ScenarioPicker::priceScale(5.0));
+        self::assertSame(1.0, ScenarioPicker::priceScale(50.0));
+        self::assertSame(1.0, ScenarioPicker::priceScale(250.0));
+
+        $repository = HistoryFixture::repository(new HistoryResponses(0.01));
+        [$scenario, $data] = HistoryFixture::picker($repository)->pick(new Rng(5), 252, null);
+        $raw = $repository->load($scenario->symbol);
+
+        self::assertGreaterThan(1.0, $scenario->priceScale);
+        self::assertGreaterThanOrEqual(ScenarioPicker::MIN_PRICE, $data->close[$scenario->startIndex]);
+        self::assertEqualsWithDelta($raw->close[10] * $scenario->priceScale, $data->close[10], 1e-9);
+        self::assertEqualsWithDelta($raw->low[10] * $scenario->priceScale, $data->low[10], 1e-9);
+        self::assertSame($raw->vols, $data->vols);
+    }
+
     public function testRefusesAGameLongerThanTheData(): void
     {
         $this->expectException(HistoricalDataUnavailable::class);
