@@ -198,6 +198,9 @@ button, input, select { font: inherit; color: inherit; }
 .tabs { display: flex; gap: 1.5rem; border-bottom: 1px solid var(--rule); margin-bottom: 0.75rem; overflow-x: auto; overflow-y: hidden; }
 .tab { background: none; border: 0; padding: 0.4rem 0 0.6rem; color: var(--ink-soft); cursor: pointer; border-bottom: 3px solid transparent; margin-bottom: -1px; white-space: nowrap; font-weight: 600; }
 .tab[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--ink); }
+.charts-summary { cursor: pointer; }
+.charts-summary .sub { margin-left: 0.6rem; }
+.charts[open] .tabs { margin-top: 0.75rem; }
 .chart { width: 100%; }
 .chart-tall { height: 340px; }
 .chart-smile { height: 150px; }

@@ -1,4 +1,9 @@
-<section class="sheet charts" data-controller="tabs">
+{# Collapsed on each page load: the price chart zooms on the mouse wheel and would catch the page scroll. #}
+<details class="sheet charts" data-controller="tabs">
+    <summary class="charts-summary">
+        <span class="sheet-title">Charts</span>
+        <span class="sub">Price and volatility, term structure, portfolio risk, account</span>
+    </summary>
     <div class="tabs" role="tablist" aria-label="Charts">
         <button type="button" role="tab" class="tab" data-tabs-target="tab" data-action="tabs#select" aria-selected="true" aria-controls="chart-price">Price and volatility</button>
         <button type="button" role="tab" class="tab" data-tabs-target="tab" data-action="tabs#select" aria-selected="false" aria-controls="chart-term">Term structure</button>
@@ -37,4 +42,4 @@
     <div id="chart-account" role="tabpanel" class="tabpanel" data-tabs-target="panel" hidden>
         <div class="chart chart-tall" data-controller="chart" data-chart-kind-value="account" data-chart-data-value="{{ charts.equity|json_encode }}"></div>
     </div>
-</section>
+</details>

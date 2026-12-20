@@ -51,6 +51,8 @@ final class GameFlowTest extends WebTestCase
         self::assertSelectorCount(2, '.chain-table thead th.c-iv', 'IV and Delta can hide to fit a narrow chain');
         self::assertSelectorCount(2, '.chain-table thead th.c-delta');
         self::assertSelectorExists('.chain [data-chain-target="fitNote"][hidden]');
+        self::assertSelectorExists('details.charts:not([open]) #chart-price', 'the charts start collapsed: the price chart zooms on the wheel');
+        self::assertSelectorTextContains('details.charts > summary', 'Charts');
         $expiry = $crawler->filter('.expiry')->eq(3)->attr('href');
         parse_str(parse_url($expiry, \PHP_URL_QUERY), $query);
 
