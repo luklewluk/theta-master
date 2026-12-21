@@ -544,13 +544,13 @@ final class Coach
     private function calendar(?OptionRight $side): array
     {
         $front = $this->entryExpiry;
-        $first = StrategyBuilder::defaultBackExpiry($this->market, $front);
-        if ($first <= $front) {
+        $back = StrategyBuilder::defaultBackExpiry($this->market, $front);
+        if ($back <= $front) {
             return [null, null];
         }
         // The vol surface adds the event's variance only to expiries after it: the back month would lose it after the report.
         $earnings = $this->game->market->nextEarnings;
-        if (null !== $earnings && $earnings->date > $front && $earnings->date <= $first) {
+        if (null !== $earnings && $earnings->date > $front && $earnings->date <= $back) {
             return [null, \sprintf('No calendar: earnings on %s fall between its expiries, and the back month loses its earnings premium after the report.', $earnings->date->format('M j'))];
         }
 
@@ -560,34 +560,14 @@ final class Coach
             OptionRight::Call => [OptionRight::Put, StrikeFinder::byDelta($this->market, OptionRight::Put, $front, self::CALENDAR_LEAN_DELTA)],
         };
         $short = Contract::option($right, $strike, $front);
-        $shortIv = round($this->market->iv($short) * 100);
-        // The IVs are compared as the text shows them, in whole percent.
-        $long = null;
-        foreach ($this->market->expiries() as $back) {
-            if ($back < $first) {
-                continue;
-            }
-            if (null !== $earnings && $earnings->date > $front && $earnings->date <= $back) {
-                break;
-            }
-            $candidate = Contract::option($right, StrikeFinder::nearest($this->market, $back, $strike), $back);
-            if (round($this->market->iv($candidate) * 100) < $shortIv) {
-                $long = $candidate;
-                break;
-            }
-        }
-        if (null === $long) {
-            $firstLong = Contract::option($right, StrikeFinder::nearest($this->market, $first, $strike), $first);
-
-            return [null, \sprintf('No calendar: the %s IV (%d%%) is not above the %s IV (%d%%), and a calendar would sell the cheaper volatility.', $front->format('M j'), $shortIv, $first->format('M j'), round($this->market->iv($firstLong) * 100))];
-        }
+        $long = Contract::option($right, StrikeFinder::nearest($this->market, $back, $strike), $back);
         $text = \sprintf(
             '%s calendar at %s, sell %s at %d%% IV, buy %s at %d%% IV',
             OptionRight::Call === $right ? 'Call' : 'Put',
             Contract::formatStrike($strike),
             $front->format('M j'),
-            $shortIv,
-            $long->expiry->format('M j'),
+            round($this->market->iv($short) * 100),
+            $back->format('M j'),
             round($this->market->iv($long) * 100),
         );
 
