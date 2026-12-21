@@ -14,6 +14,7 @@ use App\Game\Direction;
 use App\Game\Game;
 use App\Game\TradingGoal;
 use App\Market\EarningsEvent;
+use App\Market\MarketState;
 use App\Market\TradingCalendar;
 use App\Pricing\OptionRight;
 use App\Tests\Support\CoachFixture;
@@ -511,7 +512,7 @@ final class CoachTest extends TestCase
 
     public function testCheapPremiumSuggestsACalendar(): void
     {
-        $game = CoachFixture::game(ivRank: 0.1);
+        $game = CoachFixture::game(ivRank: 0.1, state: self::backwardation());
         $ideas = $this->ideas($game);
         $calendar = $this->calendar($ideas);
         [$short, $long] = array_map(static fn (array $leg): Contract => Contract::fromKey($leg['contract']), $calendar->legs);
@@ -534,14 +535,35 @@ final class CoachTest extends TestCase
 
     public function testCalendarsLeanWithThePlan(): void
     {
-        $bullish = Contract::fromKey($this->calendar($this->ideas(CoachFixture::game(direction: Direction::Bullish, ivRank: 0.1)))->legs[0]['contract']);
-        $bearish = Contract::fromKey($this->calendar($this->ideas(CoachFixture::game(direction: Direction::Bearish, ivRank: 0.1)))->legs[0]['contract']);
+        $bullish = Contract::fromKey($this->calendar($this->ideas(CoachFixture::game(direction: Direction::Bullish, ivRank: 0.1, state: self::backwardation())))->legs[0]['contract']);
+        $bearish = Contract::fromKey($this->calendar($this->ideas(CoachFixture::game(direction: Direction::Bearish, ivRank: 0.1, state: self::backwardation())))->legs[0]['contract']);
 
         self::assertSame(OptionRight::Call, $bullish->right);
         self::assertGreaterThan(100.0, $bullish->strike);
         self::assertSame(OptionRight::Put, $bearish->right);
         self::assertLessThan(100.0, $bearish->strike);
         self::assertNull($this->calendar($this->ideas(CoachFixture::game(TradingGoal::Acquire, Direction::Bullish, ivRank: 0.1)), required: false), 'the goal is the stock');
+    }
+
+    public function testACalendarSellsTheHigherImpliedVolatility(): void
+    {
+        foreach ([Direction::Neutral, Direction::Bullish, Direction::Bearish] as $direction) {
+            $game = CoachFixture::game(direction: $direction, ivRank: 0.1, state: self::backwardation());
+            [$short, $long] = array_map(static fn (array $leg): Contract => Contract::fromKey($leg['contract']), $this->calendar($this->ideas($game))->legs);
+
+            self::assertGreaterThan(round($game->snapshot()->iv($long) * 100), round($game->snapshot()->iv($short) * 100), $direction->value);
+        }
+    }
+
+    public function testNoCalendarWhenTheBackMonthHasTheHigherImpliedVolatility(): void
+    {
+        // Spot variance below its long-run level: the term structure is in contango.
+        $game = CoachFixture::game(ivRank: 0.1, state: MarketFixture::state(vol: 0.25, longRunVol: 0.35));
+
+        $ideas = $this->ideas($game);
+
+        self::assertNull($this->calendar($ideas, required: false));
+        self::assertMatchesRegularExpression('/No calendar: the \w{3} \d+ IV \(\d+%\) is not above the \w{3} \d+ IV \(\d+%\), and a calendar would sell the cheaper volatility\./', implode(' ', $ideas->reasons));
     }
 
     public function testNoCalendarWhenEarningsFallBetweenItsExpiries(): void
@@ -647,6 +669,12 @@ final class CoachTest extends TestCase
         $credit = $pnl - $this->closeCash($game);
         CoachFixture::open($game, $long, 1, $bid);
         CoachFixture::open($game, CoachFixture::option($game, OptionRight::Put, 90, 45), -2, ($credit / Contract::MULTIPLIER + $bid) / 2);
+    }
+
+    /** Spot variance above its long-run level: the front month has the higher IV, which a calendar needs. */
+    private static function backwardation(): MarketState
+    {
+        return MarketFixture::state(vol: 0.40, longRunVol: 0.30);
     }
 
     /** The suggestion whose legs sit in two expiries. */
