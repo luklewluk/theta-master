@@ -24,8 +24,25 @@ final class SettlementTest extends TestCase
 
         self::assertNull($portfolio->position($call->key()));
         self::assertSame(200, $portfolio->quantity(Contract::STOCK_KEY));
+        self::assertSame(100.0, $portfolio->position(Contract::STOCK_KEY)->averagePrice);
         self::assertEqualsWithDelta($cash - 200 * 100, $portfolio->cash, 1e-9, 'pays the strike');
-        self::assertEqualsWithDelta(2 * 100 * (10 - 4), $portfolio->realizedPnl, 1e-9);
+        self::assertEqualsWithDelta(-2 * 100 * 4, $portfolio->realizedPnl, 1e-9, 'the premium paid');
+    }
+
+    public function testAnAssignedShortPutBooksTheSharesAtTheStrikeAndKeepsThePremium(): void
+    {
+        $market = TradingFixture::market(90, date: '2027-02-19');
+        $portfolio = new Portfolio(50_000);
+        $put = TradingFixture::put(100);
+        $portfolio->apply($put, -1, 3.0, 0, FillKind::Trade, 0, $market->state->date);
+        $cash = $portfolio->cash;
+
+        $fills = Settlement::expire($portfolio, $market, 10);
+
+        self::assertSame(100.0, $fills[1]->price);
+        self::assertSame(100.0, $portfolio->position(Contract::STOCK_KEY)->averagePrice);
+        self::assertEqualsWithDelta(300, $portfolio->realizedPnl, 1e-9);
+        self::assertEqualsWithDelta($cash - 100 * 100, $portfolio->cash, 1e-9);
     }
 
     public function testShortPutAssignedAtExpiryDeliversShares(): void
@@ -93,9 +110,11 @@ final class SettlementTest extends TestCase
         $portfolio->apply($put, 1, 21.0, 0, FillKind::Trade, 0, $market->state->date);
         $cash = $portfolio->cash;
 
-        Settlement::exercise($portfolio, $put, 1, $market->spot(), 3, $market->state->date);
+        [$option, $shares] = Settlement::exercise($portfolio, $put, 1, 3, $market->state->date);
 
         self::assertSame([], $portfolio->positions);
         self::assertEqualsWithDelta($cash + 100 * 100, $portfolio->cash, 1e-9);
+        self::assertEqualsWithDelta(-100 * 21, $option->realizedPnl, 1e-9, 'the put closes at zero');
+        self::assertEqualsWithDelta(100 * (100 - 95), $shares->realizedPnl, 1e-9, 'the shares are sold at the strike');
     }
 }

@@ -7,9 +7,8 @@ use App\Market\Rng;
 use App\Pricing\OptionRight;
 
 /**
- * Exercise, assignment and expiration. Physical settlement: an exercised option is closed at
- * its intrinsic value and the shares are booked at the spot, which has the same cash effect
- * as paying or receiving the strike.
+ * Exercise, assignment and expiration. Physical settlement, as a broker books it: the exercised
+ * option closes at zero, so its realized P&L is the premium, and the shares trade at the strike.
  */
 final class Settlement
 {
@@ -24,7 +23,7 @@ final class Settlement
      *
      * @return list<Fill>
      */
-    public static function exercise(Portfolio $portfolio, Contract $contract, int $contracts, float $spot, int $day, \DateTimeImmutable $date): array
+    public static function exercise(Portfolio $portfolio, Contract $contract, int $contracts, int $day, \DateTimeImmutable $date): array
     {
         $position = $portfolio->position($contract->key());
         if (null === $position || $contract->isStock() || $contracts <= 0) {
@@ -36,8 +35,8 @@ final class Settlement
         $shares = $signed * Contract::MULTIPLIER * (OptionRight::Call === $contract->right ? 1 : -1);
 
         return [
-            $portfolio->apply($contract, -$signed, $contract->intrinsic($spot), 0.0, $kind, $day, $date),
-            $portfolio->apply(Contract::stock(), $shares, $spot, 0.0, $kind, $day, $date),
+            $portfolio->apply($contract, -$signed, 0.0, 0.0, $kind, $day, $date),
+            $portfolio->apply(Contract::stock(), $shares, $contract->strike, 0.0, $kind, $day, $date),
         ];
     }
 
@@ -57,7 +56,7 @@ final class Settlement
                 continue;
             }
             if ($contract->intrinsic($spot) >= self::AUTO_EXERCISE_THRESHOLD) {
-                array_push($fills, ...self::exercise($portfolio, $contract, abs($position->quantity), $spot, $day, $date));
+                array_push($fills, ...self::exercise($portfolio, $contract, abs($position->quantity), $day, $date));
             } else {
                 $fills[] = $portfolio->apply($contract, -$position->quantity, 0.0, 0.0, FillKind::Expiration, $day, $date);
             }
@@ -89,7 +88,7 @@ final class Settlement
                 $assigned += $rng->chance(self::EARLY_ASSIGNMENT_PROBABILITY) ? 1 : 0;
             }
             if ($assigned > 0) {
-                array_push($fills, ...self::exercise($portfolio, $contract, $assigned, $market->spot(), $day, $market->state->date));
+                array_push($fills, ...self::exercise($portfolio, $contract, $assigned, $day, $market->state->date));
             }
         }
 

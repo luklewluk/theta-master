@@ -196,7 +196,7 @@ final class GameEngine
         }
 
         $market = $game->snapshot();
-        $fills = Settlement::exercise($game->portfolio, $position->contract, $contracts, $market->spot(), $game->day, $market->state->date);
+        $fills = Settlement::exercise($game->portfolio, $position->contract, $contracts, $game->day, $market->state->date);
         $this->logSettlement($game, $fills, 'Exercised');
         $game->history->setLastAccount($this->accountMetrics($game));
 
@@ -364,7 +364,7 @@ final class GameEngine
                 FillKind::Expiration => sprintf('%s: %s %d %s expired worthless.', $title, $fill->quantity < 0 ? 'long' : 'short', abs($fill->quantity), $label),
                 FillKind::Exercise, FillKind::Assignment => $fill->contract->isStock()
                     ? sprintf('%s: %s %d shares at $%s.', $title, $fill->quantity > 0 ? 'received' : 'delivered', abs($fill->quantity), number_format($fill->price, 2))
-                    : sprintf('%s: %s %d %s (intrinsic $%s).', $title, FillKind::Exercise === $fill->kind ? 'exercised' : 'assigned on', abs($fill->quantity), $label, number_format($fill->price, 2)),
+                    : sprintf('%s: %s %d %s.', $title, FillKind::Exercise === $fill->kind ? 'exercised' : 'assigned on', abs($fill->quantity), $label),
                 default => sprintf('%s: %d %s.', $title, $fill->quantity, $label),
             };
             $game->log(FillKind::Assignment === $fill->kind ? 'assignment' : (FillKind::Expiration === $fill->kind ? 'expiration' : 'exercise'), $message);

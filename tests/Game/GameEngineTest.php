@@ -176,6 +176,8 @@ final class GameEngineTest extends TestCase
 
         self::assertSame(1, $game->portfolio->quantity($call->key()));
         self::assertSame(100, $game->portfolio->quantity(Contract::STOCK_KEY));
+        self::assertSame($call->strike, $game->portfolio->position(Contract::STOCK_KEY)->averagePrice);
+        self::assertSame(\sprintf('Exercised: received 100 shares at $%s.', number_format($call->strike, 2)), end($game->log)->message);
         self::assertNotNull($this->engine->exercise($game, Contract::STOCK_KEY, 1));
     }
 
