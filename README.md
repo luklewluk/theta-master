@@ -73,6 +73,8 @@ The tests of historical games use fake market data (`tests/Support/HistoryRespon
 
 GitHub Actions runs the tests on every push and pull request. After the tests pass on `master`, the workflow deploys the app to a server with nginx and PHP-FPM, using [Deployer](https://deployer.org) (`deploy.php`). The server details are secrets of the GitHub Environment `deployment`, and the repository variable `DEPLOY_ENABLED` switches deployment on.
 
+The server's firewall closes port 22 to the internet. The deploy job adds a firewall rule for the runner's IP before Deployer connects, and removes it afterwards, even when the deployment fails. The job calls the firewall API with two more secrets of the Environment `deployment`: `FIREWALL_RULES_URL`, the URL of the firewall's rules endpoint, and `FIREWALL_TOKEN`, an API token that can only read and update firewalls.
+
 ## Market data for historical games
 
 - Daily prices come from the Yahoo Finance chart endpoint. This endpoint is not an official API and can change.
