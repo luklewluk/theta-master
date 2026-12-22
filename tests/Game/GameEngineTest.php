@@ -8,8 +8,11 @@ use App\Game\GameEngine;
 use App\Game\GameStatus;
 use App\Game\MarketSource;
 use App\Game\VolatilityLevel;
+use App\History\HistoricalMarket;
 use App\History\ScenarioPicker;
 use App\History\ScenarioRepository;
+use App\Market\EarningsEvent;
+use App\Market\TradingCalendar;
 use App\Tests\Support\HistoryFixture;
 use App\Tests\Support\HistoryResponses;
 use App\Trading\Contract;
@@ -274,6 +277,107 @@ final class GameEngineTest extends TestCase
         self::assertSame(GameStatus::Finished, $game->status);
         self::assertFalse($game->isRevealed());
         self::assertStringStartsWith('Game ended after 0 trading days.', end($game->log)->message);
+    }
+
+    public function testACrashStartsOnTheNextDayAndFallsLikeIn2020(): void
+    {
+        $config = $this->config();
+        $config->earnings = false;
+        $game = $this->engine->newGame($config);
+        $iv = $game->history->last('iv30');
+
+        $this->engine->armCrash($game);
+        self::assertFalse($game->isCrashing());
+        self::assertSame(100.0, $game->market->spot);
+
+        $this->engine->advance($game, 1);
+        self::assertTrue($game->isCrashing());
+        self::assertEqualsWithDelta(99.589, $game->market->spot, 1e-3);
+
+        $game = unserialize(serialize($game));
+        $this->engine->advance($game, 17);
+        self::assertEqualsWithDelta(sqrt($iv ** 2 + 0.8269 ** 2 - 0.1438 ** 2), $game->history->last('iv30'), 0.01, '16 March, the highest VIX close');
+
+        $this->engine->advance($game, 5);
+        self::assertFalse($game->isCrashing());
+        self::assertEqualsWithDelta(65.9, $game->market->spot, 0.05);
+
+        $this->engine->armCrash($game);
+        self::assertTrue($game->crashArmed, 'a second crash can follow');
+    }
+
+    public function testACancelledCrashLeavesTheMarketUnchanged(): void
+    {
+        $game = $this->engine->newGame($this->config());
+        $other = $this->engine->newGame($this->config());
+
+        $this->engine->armCrash($game);
+        $this->engine->cancelCrash($game);
+        $this->engine->advance($game, 3);
+        $this->engine->advance($other, 3);
+
+        self::assertNull($game->stress);
+        self::assertSame($other->market->spot, $game->market->spot);
+    }
+
+    public function testARunningCrashCannotBeStartedAgain(): void
+    {
+        $game = $this->engine->newGame($this->config());
+        $this->engine->armCrash($game);
+        $this->engine->advance($game, 2);
+
+        $this->engine->armCrash($game);
+
+        self::assertFalse($game->crashArmed);
+    }
+
+    public function testEarningsMoveToAfterTheCrash(): void
+    {
+        $game = $this->engine->newGame($this->config());
+        $game->market->nextEarnings = new EarningsEvent(TradingCalendar::addTradingDays($game->market->date, 3), 0.05);
+        $this->engine->armCrash($game);
+
+        $this->engine->advance($game, 23);
+
+        self::assertGreaterThan($game->market->date, $game->market->nextEarnings->date);
+        self::assertStringNotContainsString('reported earnings', implode(' ', array_map(static fn ($entry): string => $entry->message, $game->log)));
+    }
+
+    public function testShortPutsGetAMarginCallInACrash(): void
+    {
+        $game = $this->engine->newGame($this->config());
+        $market = $game->snapshot();
+        $expiry = array_find($market->expiries(), static fn (\DateTimeImmutable $date): bool => $date > $game->market->date->modify('+45 days'));
+        $put = Contract::option(\App\Pricing\OptionRight::Put, $market->atmStrike($expiry), $expiry);
+        self::assertTrue($this->engine->placeOrder($game, [new OrderLeg($put, -35)])->accepted());
+
+        $this->engine->armCrash($game);
+        $this->engine->advance($game, 23);
+
+        self::assertStringContainsString('Margin call:', implode(' ', array_map(static fn ($entry): string => $entry->message, $game->log)));
+    }
+
+    public function testRealReturnsContinueFromTheCrashPrice(): void
+    {
+        $game = $this->engine->newGame($this->historicalConfig());
+        $data = $this->repository->load($game->scenario->symbol);
+        $start = $game->scenario->startIndex;
+        $this->engine->armCrash($game);
+        $this->engine->advance($game, 23);
+        $low = $game->market->spot;
+        $iv = $game->history->last('iv30');
+        self::assertEqualsWithDelta(0.659 * $data->close[$start], $low, 0.001 * $low);
+
+        $this->engine->advance($game, 1);
+        self::assertEqualsWithDelta($low * $data->close[$start + 24] / $data->close[$start + 23], $game->market->spot, 1e-6);
+        self::assertEqualsWithDelta($iv, $game->history->last('iv30'), 0.06, 'volatility does not drop in one day');
+
+        $this->engine->advance($game, 19);
+        $real = HistoricalMarket::state($data, $start + 43, $game->market->date);
+        self::assertEqualsWithDelta($real->variance, $game->market->variance, 1e-9);
+
+        $this->engine->end($game);
+        self::assertStringContainsString('A stress test replaced part of this period', end($game->log)->message);
     }
 
     private function historicalConfig(): GameConfig

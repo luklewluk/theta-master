@@ -3,6 +3,7 @@
 namespace App\Game;
 
 use App\History\Scenario;
+use App\Market\CrashPath;
 use App\Market\MarketParameters;
 use App\Market\MarketSnapshot;
 use App\Market\MarketState;
@@ -31,6 +32,12 @@ final class Game
     public Direction $direction = Direction::Neutral;
     /** Overrides the goal's delta. */
     public ?float $targetDelta = null;
+    /** The player asked for a crash, and it starts on the next trading day. */
+    public bool $crashArmed = false;
+    /** The last crash that started. */
+    public ?StressTest $stress = null;
+    /** Prices of a historical game over the real ones since the last crash, without {@see Scenario::$priceScale}. */
+    public float $stressPriceFactor = 1.0;
 
     public function __construct(
         public readonly string $id,
@@ -70,6 +77,11 @@ final class Game
     public function isActive(): bool
     {
         return GameStatus::Active === $this->status;
+    }
+
+    public function isCrashing(): bool
+    {
+        return null !== $this->stress && $this->day - $this->stress->startDay < CrashPath::length();
     }
 
     /** A historical game shows its real stock once it is over. */

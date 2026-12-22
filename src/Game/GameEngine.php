@@ -6,6 +6,7 @@ use App\History\HistoricalMarket;
 use App\History\ScenarioPicker;
 use App\History\ScenarioRepository;
 use App\History\Universe;
+use App\Market\DayResult;
 use App\Market\MarketParameters;
 use App\Market\MarketSimulator;
 use App\Market\Rng;
@@ -122,6 +123,9 @@ final class GameEngine
         }
         $data = $this->repository->load($game->scenario->symbol);
         $scale = $game->scenario->priceScale > 1 ? sprintf(' Prices in the game were %d times the real ones.', $game->scenario->priceScale) : '';
+        if (null !== $game->stress) {
+            $scale .= ' A stress test replaced part of this period with the crash of 2020.';
+        }
         $game->log('info', sprintf('It was %s (%s), from %s to %s.%s', $game->scenario->name, $game->scenario->symbol, $game->scenario->startDate, $data->dates[$game->scenario->startIndex + $game->day], $scale));
     }
 
@@ -238,16 +242,54 @@ final class GameEngine
         return $next ?? TradingCalendar::expiries($game->market->date)[0];
     }
 
+    /**
+     * The crash of 2020 starts on the next trading day. Without effect while a crash is running.
+     */
+    public function armCrash(Game $game): void
+    {
+        $game->crashArmed = $game->isActive() && !$game->isCrashing();
+    }
+
+    public function cancelCrash(Game $game): void
+    {
+        $game->crashArmed = false;
+    }
+
+    private function nextDay(Game $game): DayResult
+    {
+        $previous = $game->market;
+        $scenario = $game->scenario;
+        if ($game->crashArmed) {
+            $game->crashArmed = false;
+            $game->stress = new StressTest($game->day, $previous, $game->portfolio->netLiquidation($game->snapshot()), $game->params->kappa, null !== $scenario && Universe::isFund($scenario->symbol));
+        }
+
+        $stressDay = null === $game->stress ? 0 : $game->day + 1 - $game->stress->startDay;
+        $date = TradingCalendar::next($previous->date);
+        $crash = $game->stress?->isCrashDay($stressDay) ? $game->stress->day($stressDay, $date, $game->ticker) : null;
+        if (null === $scenario) {
+            return $crash ?? $this->simulator->step($previous, $game->params, $game->rng, $game->ticker);
+        }
+
+        $data = $this->repository->load($scenario->symbol);
+        $index = $scenario->startIndex + $game->day + 1;
+        if (null !== $crash) {
+            // The real day is skipped. The next real returns continue from the price of the crash.
+            $game->stressPriceFactor = $crash->state->spot / ($data->close[$index] * $scenario->priceScale);
+
+            return $crash;
+        }
+
+        $real = HistoricalMarket::day($data->scaled($scenario->priceScale * $game->stressPriceFactor), $index, $date, $game->ticker);
+
+        return null === $game->stress ? $real : new DayResult($game->stress->recover($stressDay, $real->state), $real->bar, $real->news, $real->earningsDay);
+    }
+
     private function advanceOneDay(Game $game): void
     {
         $wasStatus = $game->status;
         $previous = $game->market;
-        if (null === $game->scenario) {
-            $result = $this->simulator->step($previous, $game->params, $game->rng, $game->ticker);
-        } else {
-            $data = $this->repository->load($game->scenario->symbol)->scaled($game->scenario->priceScale);
-            $result = HistoricalMarket::day($data, $game->scenario->startIndex + $game->day + 1, TradingCalendar::next($previous->date), $game->ticker);
-        }
+        $result = $this->nextDay($game);
         $game->previousMarket = $previous;
         $game->market = $result->state;
         ++$game->day;

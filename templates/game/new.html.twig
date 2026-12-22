@@ -108,8 +108,6 @@
             <button type="submit" class="btn btn-primary">Start trading</button>
             {% if hasGame %}<a class="btn btn-quiet" href="{{ path('app_dashboard') }}">Back to the current game</a>{% endif %}
         </div>
-        <p class="setup-note" data-setup-target="simulatedOnly">Hidden from you and drawn at random: the stock's trend and regimes, jumps, how the term structure moves between contango and backwardation, and the shape of the skew and its convexity.</p>
-        <p class="setup-note" data-setup-target="historicalOnly">The option chain is modelled: the term structure follows the real VIX curve, the skew follows the Cboe SKEW index, the convexity follows VVIX, and all of them are scaled to the stock's realized volatility. Real earnings gaps are in the prices, without an IV run-up before them.</p>
     </form>
 
     {{ include('_footer.html.twig') }}

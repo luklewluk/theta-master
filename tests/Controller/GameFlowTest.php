@@ -268,6 +268,40 @@ final class GameFlowTest extends WebTestCase
         self::assertStringNotContainsString(end($dates), $active);
     }
 
+    public function testTheStressTestPanelStartsAndCancelsACrash(): void
+    {
+        $this->startGame();
+        $this->client->request('GET', '/');
+        $this->client->submitForm('Start a 2020 crash');
+        self::assertResponseRedirects('/');
+        $this->client->followRedirect();
+        self::assertSelectorTextContains('.stress', 'The crash starts on the next trading day.');
+
+        $this->client->submitForm('Cancel');
+        $this->client->followRedirect();
+        $this->client->submitForm('Start a 2020 crash');
+        $this->client->request('POST', '/advance', ['mode' => 'week']);
+        $this->client->followRedirect();
+        self::assertSelectorTextContains('.stress', 'Crash day 5 of 23.');
+        self::assertSelectorNotExists('.stress button');
+        self::assertSelectorTextContains('.report', 'Stress test: the crash of 2020 starts.');
+
+        $this->client->request('POST', '/stress', ['action' => 'other']);
+        self::assertResponseStatusCodeSame(422);
+
+        $this->client->request('POST', '/end');
+        $this->client->followRedirect();
+        self::assertSelectorNotExists('.stress');
+    }
+
+    public function testTheSetupHasNoNotesAboutTheMarketModel(): void
+    {
+        $this->client->request('GET', '/new');
+
+        self::assertSelectorTextNotContains('main', 'The option chain is modelled');
+        self::assertSelectorTextNotContains('main', 'Hidden from you and drawn at random');
+    }
+
     public function testHistoricalGameReportsAFailedDownload(): void
     {
         HistoryResponses::$fail = true;

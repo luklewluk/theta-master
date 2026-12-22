@@ -4,6 +4,7 @@ namespace App\Game;
 
 use App\Coach\Coach;
 use App\History\ScenarioRepository;
+use App\Market\CrashPath;
 use App\Market\MarketSnapshot;
 use App\Market\TradingCalendar;
 use App\Market\VolSurface;
@@ -60,6 +61,13 @@ final class DashboardBuilder
             ],
             'performance' => $this->performance($game),
             'reveal' => $reveal,
+            'stress' => [
+                'running' => $game->isCrashing(),
+                'day' => null === $game->stress ? 0 : $game->day - $game->stress->startDay,
+                'length' => CrashPath::length(),
+                'spotChange' => null === $game->stress ? 0.0 : $market->spot() / $game->stress->start->spot - 1,
+                'netLiqChange' => null === $game->stress ? 0.0 : $netLiq - $game->stress->startNetLiq,
+            ],
             'strategies' => $this->strategies(),
             'charts' => $this->charts($game, $market, $expiries, $selected, $reveal['dates'] ?? $game->history->date),
             'ticketExpiries' => array_map(fn (array $e): array => ['date' => $e['date'], 'label' => $e['label'], 'strikes' => $market->strikes(TradingCalendar::date($e['date']))], $expiries),
@@ -164,7 +172,7 @@ final class DashboardBuilder
     /**
      * The real stock and period of a historical game that is over.
      *
-     * @return array{name: string, symbol: string, from: \DateTimeImmutable, to: \DateTimeImmutable, startPrice: float, endPrice: float, change: float, vixLow: float, vixHigh: float, priceScale: float, dates: list<string>}|null
+     * @return array{name: string, symbol: string, from: \DateTimeImmutable, to: \DateTimeImmutable, startPrice: float, endPrice: float, change: float, vixLow: float, vixHigh: float, priceScale: float, stressed: bool, dates: list<string>}|null
      */
     private function reveal(Game $game): ?array
     {
@@ -188,6 +196,7 @@ final class DashboardBuilder
             'vixLow' => min($vix),
             'vixHigh' => max($vix),
             'priceScale' => $scenario->priceScale,
+            'stressed' => null !== $game->stress,
             'dates' => \array_slice($data->dates, $end - $game->history->count() + 1, $game->history->count()),
         ];
     }

@@ -40,6 +40,9 @@
             </div>
         </div>
 
+        {% if game.isActive %}
+            {{ include('game/_stress.html.twig') }}
+        {% endif %}
         {{ include('game/_log.html.twig') }}
         {{ include('_footer.html.twig') }}
     </div>

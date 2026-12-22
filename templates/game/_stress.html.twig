@@ -1,0 +1,20 @@
+<section class="sheet stress" aria-labelledby="stress-title">
+    <h2 id="stress-title" class="sheet-title">Stress test</h2>
+    {% if stress.running %}
+        <p class="stress-status" role="status">
+            <b>Crash day {{ stress.day }} of {{ stress.length }}.</b>
+            Since the start: {{ game.ticker }} <b class="tone-{{ stress.spotChange|tone }}">{{ stress.spotChange|pct(1, true) }}</b>,
+            account <b class="tone-{{ stress.netLiqChange|tone(0.005) }}">{{ stress.netLiqChange|money(2, true) }}</b>.
+        </p>
+    {% else %}
+        <form method="post" action="{{ path('app_stress') }}">
+            {% if game.crashArmed %}
+                <p class="stress-status" role="status"><b>The crash starts on the next trading day.</b></p>
+                <button type="submit" name="action" value="cancel" class="btn btn-quiet">Cancel</button>
+            {% else %}
+                <p>See how your positions hold up in the crash of 2020. From the next trading day, the stock repeats the {{ stress.length }} trading days from 20 February to 23 March 2020: the US market fell 34% and the VIX closed at 83 at its peak. Margin calls and assignments apply, and a crash that has started cannot be undone.</p>
+                <button type="submit" name="action" value="start" class="btn btn-primary">Start a 2020 crash</button>
+            {% endif %}
+        </form>
+    {% endif %}
+</section>

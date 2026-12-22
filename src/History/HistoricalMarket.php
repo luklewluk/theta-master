@@ -54,13 +54,15 @@ final class HistoricalMarket
 
     public static function day(ScenarioData $data, int $i, \DateTimeImmutable $date, string $ticker): DayResult
     {
-        $news = [];
         $gap = $i > 0 ? $data->open[$i] / $data->close[$i - 1] - 1 : 0.0;
-        if (abs($gap) > self::GAP_NEWS) {
-            $news[] = \sprintf('%s gaps %s %.1f%% at the open.', $ticker, $gap > 0 ? 'up' : 'down', abs($gap) * 100);
-        }
 
-        return new DayResult(self::state($data, $i, $date), self::bar($data, $i, $date), $news, false);
+        return new DayResult(self::state($data, $i, $date), self::bar($data, $i, $date), self::gapNews($ticker, $gap), false);
+    }
+
+    /** @return list<string> */
+    public static function gapNews(string $ticker, float $gap): array
+    {
+        return abs($gap) > self::GAP_NEWS ? [\sprintf('%s gaps %s %.1f%% at the open.', $ticker, $gap > 0 ? 'up' : 'down', abs($gap) * 100)] : [];
     }
 
     public static function bar(ScenarioData $data, int $i, \DateTimeImmutable $date): DayBar
@@ -95,12 +97,12 @@ final class HistoricalMarket
      *
      * @return array{float, float} the instantaneous variance v and the long-run variance θ
      */
-    public static function fitTerm(array $vols): array
+    public static function fitTerm(array $vols, float $kappa = self::KAPPA): array
     {
         $aa = $ab = $bb = $ay = $by = 0.0;
         foreach ($vols as $days => $vol) {
             $t = $days / 365;
-            $a = (1 - exp(-self::KAPPA * $t)) / (self::KAPPA * $t);
+            $a = (1 - exp(-$kappa * $t)) / ($kappa * $t);
             $b = 1 - $a;
             $y = $vol ** 2;
             $aa += $a * $a;

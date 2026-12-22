@@ -4,6 +4,7 @@ namespace App\Controller;
 
 use App\Controller\Input\AdvanceInput;
 use App\Controller\Input\PlanInput;
+use App\Controller\Input\StressInput;
 use App\Game\DashboardBuilder;
 use App\Game\Direction;
 use App\Game\GameConfig;
@@ -84,6 +85,20 @@ final class GameController extends AbstractController
         $game->goal = $input->goal;
         $game->direction = $input->direction;
         $game->targetDelta = $input->targetDelta;
+        $this->storage->save($game);
+
+        return $this->redirectToRoute('app_dashboard', status: Response::HTTP_SEE_OTHER);
+    }
+
+    #[Route('/stress', name: 'app_stress', methods: ['POST'])]
+    public function stress(#[MapRequestPayload] StressInput $input): Response
+    {
+        $game = $this->storage->load();
+        if (null === $game) {
+            return $this->redirectToRoute('app_new', status: Response::HTTP_SEE_OTHER);
+        }
+
+        'cancel' === $input->action ? $this->engine->cancelCrash($game) : $this->engine->armCrash($game);
         $this->storage->save($game);
 
         return $this->redirectToRoute('app_dashboard', status: Response::HTTP_SEE_OTHER);
