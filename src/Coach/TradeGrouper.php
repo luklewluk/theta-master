@@ -41,13 +41,15 @@ final class TradeGrouper
                 if (self::net($group, $right) >= 0) {
                     continue;
                 }
-                // Uncovered shorts with longs of the same right in a later expiry: a calendar or a diagonal.
+                // Uncovered shorts with longs of the same right in later expiries: a calendar or a diagonal.
                 foreach (\array_slice($dates, $i + 1) as $later) {
+                    if (self::net($group, $right) >= 0) {
+                        break;
+                    }
                     if (!isset($merged[$later]) && self::net($byExpiry[$later], $right) > 0) {
                         $group = array_merge($group, $byExpiry[$later]);
                         $merged[$later] = true;
                         $timeSpread = true;
-                        break;
                     }
                 }
             }
@@ -164,7 +166,9 @@ final class TradeGrouper
         $legs = array_map(static fn (PositionView $view): array => [$view->position->contract, $view->position->quantity], $options);
         $maxLoss = null;
         if (!$undefined && null === $shares && [] !== $options) {
-            $maxLoss = self::maxLoss($legs, $openCash);
+            // Shorts of two expiries can both lose, at different prices of the stock.
+            $shortExpiries = array_unique(array_map(static fn (array $leg): string => $leg[0]->expiry->format('Y-m-d'), array_filter($legs, static fn (array $leg): bool => $leg[1] < 0)));
+            $maxLoss = \count($shortExpiries) > 1 ? null : self::maxLoss($legs, $openCash);
         }
         $maxProfit = null === $shares && [] !== $options && !$timeSpread ? self::maxProfit($legs, $openCash) : null;
 
@@ -199,11 +203,26 @@ final class TradeGrouper
     }
 
     /**
+     * Whether a short option has no long option or shares behind it. A long option covers until it expires.
+     *
      * @param list<PositionView> $options
      */
     private static function uncovered(array $options, OptionRight $right, int $coveredByShares): bool
     {
-        return self::net($options, $right) + $coveredByShares < 0;
+        $byExpiry = [];
+        foreach ($options as $view) {
+            $byExpiry[$view->position->contract->expiry->format('Y-m-d')][] = $view;
+        }
+        krsort($byExpiry);
+        $net = $coveredByShares;
+        foreach ($byExpiry as $group) {
+            $net += self::net($group, $right);
+            if ($net < 0) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

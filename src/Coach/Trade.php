@@ -24,7 +24,7 @@ final readonly class Trade
         public float $openCash,
         /** Cash of closing the options now at the bid and ask. */
         public float $closeCash,
-        /** Worst loss at expiry for defined risk, null for undefined risk. */
+        /** Worst loss at expiry, null for undefined risk or when it is unknown (shares, or shorts of two expiries). */
         public ?float $maxLoss,
         public bool $undefinedRisk,
         public bool $timeSpread,
