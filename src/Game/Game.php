@@ -36,8 +36,6 @@ final class Game
     public bool $crashArmed = false;
     /** The last crash that started. */
     public ?StressTest $stress = null;
-    /** Prices of a historical game over the real ones since the last crash, without {@see Scenario::$priceScale}. */
-    public float $stressPriceFactor = 1.0;
 
     public function __construct(
         public readonly string $id,

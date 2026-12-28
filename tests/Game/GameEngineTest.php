@@ -240,6 +240,23 @@ final class GameEngineTest extends TestCase
         self::assertSame('2027-01-13', $game->market->date->format('Y-m-d'));
     }
 
+    public function testASplitOfTheRealStockDoesNotChangeTheGame(): void
+    {
+        $game = $this->engine->newGame($this->historicalConfig());
+        $this->engine->advance($game, 5);
+        $control = unserialize(serialize($game));
+        // Yahoo divides all past prices by 10 after a 10 for 1 split. The data is downloaded again every week.
+        $split = HistoryFixture::repository(new HistoryResponses(0.1));
+        $engine = new GameEngine(new MockClock('2027-01-06 18:00:00'), HistoryFixture::picker($split), $split);
+
+        $engine->advance($game, 3);
+        $this->engine->advance($control, 3);
+
+        self::assertEqualsWithDelta($control->market->spot, $game->market->spot, 1e-6);
+        self::assertEqualsWithDelta($control->history->last('open'), $game->history->last('open'), 1e-6);
+        self::assertEqualsWithDelta($control->market->variance, $game->market->variance, 1e-9);
+    }
+
     public function testHistoricalGameFinishesAtTheEndOfTheData(): void
     {
         $game = $this->engine->newGame($this->historicalConfig());

@@ -267,20 +267,18 @@ final class GameEngine
         $stressDay = null === $game->stress ? 0 : $game->day + 1 - $game->stress->startDay;
         $date = TradingCalendar::next($previous->date);
         $crash = $game->stress?->isCrashDay($stressDay) ? $game->stress->day($stressDay, $date, $game->ticker) : null;
-        if (null === $scenario) {
-            return $crash ?? $this->simulator->step($previous, $game->params, $game->rng, $game->ticker);
-        }
-
-        $data = $this->repository->load($scenario->symbol);
-        $index = $scenario->startIndex + $game->day + 1;
         if (null !== $crash) {
-            // The real day is skipped. The next real returns continue from the price of the crash.
-            $game->stressPriceFactor = $crash->state->spot / ($data->close[$index] * $scenario->priceScale);
-
             return $crash;
         }
+        if (null === $scenario) {
+            return $this->simulator->step($previous, $game->params, $game->rng, $game->ticker);
+        }
 
-        $real = HistoricalMarket::day($data->scaled($scenario->priceScale * $game->stressPriceFactor), $index, $date, $game->ticker);
+        // Real returns continue from the price of the game: a crash moves that price away from the real one, and a split
+        // of the real stock changes all the past prices in the data.
+        $data = $this->repository->load($scenario->symbol);
+        $index = $scenario->startIndex + $game->day + 1;
+        $real = HistoricalMarket::day($data->scaled($previous->spot / $data->close[$index - 1]), $index, $date, $game->ticker);
 
         return null === $game->stress ? $real : new DayResult($game->stress->recover($stressDay, $real->state), $real->bar, $real->news, $real->earningsDay);
     }
