@@ -7,6 +7,7 @@ const ANALYSIS_DELAY = 200;
 /* Short, so the numbers follow a drag in the chain after a brief pause on a strike. */
 const PREVIEW_DELAY = 80;
 const CACHE_SIZE = 50;
+const UNCONFIRMED = 'The server did not confirm the order. It may have been filled: reload the page before you send another one.';
 
 /*
  * Multi-leg order ticket. Legs are { contract, quantity } with a signed quantity.
@@ -25,7 +26,11 @@ export default class extends Controller {
         // Analyses of this page's market, by legs. A sent order or a new day reloads the page and empties it.
         this.cache = new Map();
         this.quotes = {};
-        this.analysis = null;
+        // The order of the analysis on screen, and the legs it belongs to.
+        this.order = null;
+        this.orderLegs = null;
+        this.sending = false;
+        this.unconfirmed = false;
         this.fillCenterStrikes();
         this.strategyChanged();
         this.render();
@@ -160,9 +165,6 @@ export default class extends Controller {
         const preview = this.previewLegs !== null;
         this.element.classList.toggle('is-preview', preview);
         this.previewLabelTarget.hidden = !preview;
-        if (preview) {
-            this.submitTarget.disabled = true;
-        }
         this.legsTarget.replaceChildren(...this.shown().map((leg, index) => this.legRow(leg, index)));
         const empty = this.legs.length === 0;
         this.emptyTarget.hidden = !empty;
@@ -170,11 +172,17 @@ export default class extends Controller {
         if (empty) {
             this.resultTarget.hidden = true;
             this.errorTarget.hidden = true;
-            this.submitTarget.disabled = true;
             this.submitTarget.textContent = 'Send order';
             this.submitTarget.classList.remove('credit');
         }
+        this.updateSubmit();
         this.broadcast();
+    }
+
+    /* An order can only be sent with the price on screen: the analysis must belong to the current legs. */
+    updateSubmit() {
+        this.submitTarget.disabled = !this.activeValue || this.sending || this.unconfirmed || this.previewLegs !== null
+            || !this.order || Boolean(this.order.rejection) || this.orderLegs !== JSON.stringify(this.legs);
     }
 
     legRow(leg, index) {
@@ -320,7 +328,8 @@ export default class extends Controller {
         }
         if (!result.ok) {
             this.showError(errorMessage(result));
-            this.submitTarget.disabled = true;
+            this.order = null;
+            this.updateSubmit();
             return;
         }
         this.showAnalysis(result.data);
@@ -334,6 +343,8 @@ export default class extends Controller {
 
     showResult(data) {
         const order = data.order;
+        this.order = order;
+        this.orderLegs = JSON.stringify(this.shown());
         this.resultTarget.hidden = false;
         const credit = order.netCash >= 0;
         const figures = [
@@ -366,12 +377,13 @@ export default class extends Controller {
             this.mounted.chart.setOption(payoffOption(data.curve), true);
         }
 
-        if (order.rejection) {
-            this.showError(order.rejection);
+        const problem = this.unconfirmed ? UNCONFIRMED : order.rejection;
+        if (problem) {
+            this.showError(problem);
         } else {
             this.errorTarget.hidden = true;
         }
-        this.submitTarget.disabled = !this.activeValue || Boolean(order.rejection) || this.previewLegs !== null;
+        this.updateSubmit();
         // No legs in the analysis: they cancel out.
         const priced = data.legs.length > 0;
         this.submitTarget.textContent = priced ? `Send order, ${credit ? 'credit' : 'debit'} ${money(Math.abs(order.netCash))}` : 'Send order';
@@ -391,11 +403,14 @@ export default class extends Controller {
     }
 
     async submit() {
-        this.submitTarget.disabled = true;
+        this.sending = true;
+        this.updateSubmit();
         const result = await postJson(this.orderUrlValue, { legs: this.legs });
         if (!result.ok) {
-            this.showError(errorMessage(result));
-            this.submitTarget.disabled = false;
+            this.sending = false;
+            this.unconfirmed = result.status === 0 || result.status >= 500;
+            this.showError(this.unconfirmed ? UNCONFIRMED : errorMessage(result));
+            this.updateSubmit();
             return;
         }
         window.dispatchEvent(new CustomEvent('ticket:sent'));
