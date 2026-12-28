@@ -73,7 +73,8 @@ final class TradeGrouper
     }
 
     /**
-     * Worst loss at expiry of options of one expiry, or null when it is unbounded (more short calls than long calls).
+     * Worst loss at expiry, or null when it is unbounded (more short calls than long calls).
+     * Options of a later expiry count at intrinsic value: an American option is never worth less.
      *
      * @param list<array{Contract, int}> $legs contracts and signed quantities
      */
@@ -163,7 +164,7 @@ final class TradeGrouper
         $legs = array_map(static fn (PositionView $view): array => [$view->position->contract, $view->position->quantity], $options);
         $maxLoss = null;
         if (!$undefined && null === $shares && [] !== $options) {
-            $maxLoss = $timeSpread ? max(0.0, -$openCash) : self::maxLoss($legs, $openCash);
+            $maxLoss = self::maxLoss($legs, $openCash);
         }
         $maxProfit = null === $shares && [] !== $options && !$timeSpread ? self::maxProfit($legs, $openCash) : null;
 
