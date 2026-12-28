@@ -9,7 +9,7 @@ use Symfony\Component\Validator\Constraints as Assert;
 final class LegInput
 {
     /** STK, or C|YYYY-MM-DD|strike, or P|YYYY-MM-DD|strike. */
-    #[Assert\Regex('/^(STK|[CP]\|\d{4}-\d{2}-\d{2}\|\d+(\.\d+)?)$/')]
+    #[Assert\Regex('/^(STK|[CP]\|\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])\|\d+(\.\d+)?)$/')]
     public string $contract = '';
 
     #[Assert\NotEqualTo(0)]

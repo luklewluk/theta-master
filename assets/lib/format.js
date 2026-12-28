@@ -65,12 +65,18 @@ export function contractKey(type, expiry, strike) {
     return type === 'S' ? 'STK' : `${type}|${expiry}|${strikeText(strike)}`;
 }
 
+/* Without an answer from the server the status is 0. */
 export async function postJson(url, payload) {
-    const response = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify(payload),
-    });
+    let response;
+    try {
+        response = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+            body: JSON.stringify(payload),
+        });
+    } catch {
+        return { ok: false, status: 0, data: { message: 'The server did not answer. Check your connection and try again.' } };
+    }
     let data = null;
     try {
         data = await response.json();

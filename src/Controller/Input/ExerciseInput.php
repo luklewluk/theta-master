@@ -11,4 +11,7 @@ final class ExerciseInput
 
     #[Assert\Positive]
     public int $quantity = 1;
+
+    /** {@see \App\Game\Game::round()} of the page. Null from a page loaded before this check existed. */
+    public ?string $round = null;
 }

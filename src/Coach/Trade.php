@@ -24,12 +24,14 @@ final readonly class Trade
         public float $openCash,
         /** Cash of closing the options now at the bid and ask. */
         public float $closeCash,
-        /** Worst loss at expiry for defined risk, null for undefined risk. */
+        /** Worst loss at expiry, null for undefined risk or when it is unknown (shares, or shorts of two expiries). */
         public ?float $maxLoss,
         public bool $undefinedRisk,
         public bool $timeSpread,
-        /** Best profit at expiry, null when it is unbounded or unknown (a time spread, or shares). */
+        /** Best profit at expiry, for a time spread an estimate at its first expiry. Null when it is unbounded or unknown (shares). */
         public ?float $maxProfit = null,
+        /** @var list<OptionRight> sides with a short option that nothing covers */
+        public array $uncovered = [],
     ) {
     }
 
@@ -52,20 +54,39 @@ final readonly class Trade
         return null !== $this->maxProfit && $this->maxProfit > 0.005 ? $this->maxProfit : $this->openCash;
     }
 
-    /** P&L as a fraction of the debit paid, or of what a credit trade can make. */
+    /** A debit trade whose long strikes do not cover its short strikes, such as a double diagonal. */
+    public function risksMoreThanTheDebit(): bool
+    {
+        return !$this->isCredit() && null !== $this->maxLoss && $this->maxLoss > -$this->openCash + 0.005;
+    }
+
+    /** A profit of a time spread that risks more than its debit is measured against its peak, a loss against its max loss. */
+    private function profitsTowardsPeak(): bool
+    {
+        return $this->timeSpread && $this->risksMoreThanTheDebit() && $this->pnl() > 0 && $this->maxProfit > 0.005;
+    }
+
+    /** P&L as a fraction of what a credit trade can make, or of what a debit trade can lose. */
     public function profitPct(): ?float
     {
-        if (abs($this->openCash) <= 0.005) {
+        if (abs($this->openCash) <= 0.005 && !$this->risksMoreThanTheDebit()) {
             return null;
         }
 
-        return $this->pnl() / ($this->isCredit() ? $this->maxGain() : -$this->openCash);
+        return $this->pnl() / match (true) {
+            $this->isCredit() => $this->maxGain(),
+            $this->profitsTowardsPeak() => $this->maxProfit,
+            $this->risksMoreThanTheDebit() => $this->maxLoss,
+            default => -$this->openCash,
+        };
     }
 
-    /** What profitPct() is a fraction of: 'debit', 'credit' or 'max profit'. */
+    /** What profitPct() is a fraction of: 'debit', 'max loss', 'credit' or 'max profit'. */
     public function profitBase(): string
     {
         return match (true) {
+            $this->profitsTowardsPeak() => 'max profit',
+            $this->risksMoreThanTheDebit() => 'max loss',
             !$this->isCredit() => 'debit',
             abs($this->maxGain() - $this->openCash) > 0.005 => 'max profit',
             default => 'credit',

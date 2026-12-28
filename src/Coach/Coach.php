@@ -27,7 +27,7 @@ final class Coach
     public const int MANAGE_DTE = 21;
     public const int EXPIRY_DTE = 5;
     public const float PROFIT_TARGET = 0.50;
-    /** Straddles, iron butterflies and calendars move less before they are worth taking. */
+    /** Straddles, iron butterflies and time spreads move less before they are worth taking. */
     public const float SHORT_PROFIT_TARGET = 0.25;
     public const float LOSS_MULTIPLE = 2.0;
     public const float TESTED_DELTA = 0.40;
@@ -247,7 +247,7 @@ final class Coach
         $profit = $trade->profitPct() ?? 0.0;
         $itm = array_values(array_filter($trade->shorts(), static fn (PositionView $view): bool => $view->quote->intrinsic > 0));
         $tested = $this->tested($trade);
-        $profitTarget = \in_array($trade->label, self::PINNED, true) ? self::SHORT_PROFIT_TARGET : self::PROFIT_TARGET;
+        $profitTarget = $trade->timeSpread || \in_array($trade->label, self::PINNED, true) ? self::SHORT_PROFIT_TARGET : self::PROFIT_TARGET;
 
         if ([] !== $itm && $dte <= self::EXPIRY_DTE) {
             $puts = [] === array_filter($itm, static fn (PositionView $view): bool => OptionRight::Call === $view->position->contract->right);
@@ -351,7 +351,7 @@ final class Coach
      */
     private function debit(Trade $trade): array
     {
-        $findings = [];
+        $findings = $this->uncoveredShorts($trade);
         $profit = $trade->profitPct() ?? 0.0;
         $target = $trade->timeSpread ? self::SHORT_PROFIT_TARGET : self::PROFIT_TARGET;
 
@@ -362,9 +362,14 @@ final class Coach
             ])];
         }
         if ($profit >= $target) {
-            $findings[] = [Flag::Yellow, \sprintf('The trade made %s of the debit: consider taking it.', self::pct($profit)), array_filter([
+            $findings[] = [Flag::Yellow, \sprintf('The trade made %s of the %s: consider taking it.', self::pct($profit), $trade->profitBase()), array_filter([
                 new Suggestion(Stance::Aggressive, 'Let it run'),
                 $this->close(Stance::Neutral, $trade),
+            ])];
+        } elseif ($trade->risksMoreThanTheDebit() && $profit <= -0.5) {
+            $findings[] = [Flag::Yellow, \sprintf('The loss is %s of the max loss.', self::pct(-$profit)), array_filter([
+                new Suggestion(Stance::Aggressive, 'Hold to expiry: the risk is defined'),
+                $this->close(Stance::Defensive, $trade),
             ])];
         } elseif ($trade->dte <= self::MANAGE_DTE && $profit <= -0.5) {
             $findings[] = [Flag::Yellow, \sprintf('Half the debit is lost with %d days left, and time decay speeds up.', $trade->dte), array_filter([
@@ -373,7 +378,46 @@ final class Coach
             ])];
         }
         if ([] === $findings) {
-            $findings[] = [Flag::Green, \sprintf('%s of the debit so far, %d DTE.', self::pct($profit, true), $trade->dte), []];
+            $findings[] = [Flag::Green, \sprintf('%s of the %s so far, %d DTE.', self::pct($profit, true), $trade->profitBase(), $trade->dte), []];
+        }
+
+        return $findings;
+    }
+
+    /**
+     * Tested short options that nothing covers, in a trade opened for a debit. They can lose far more than the debit.
+     *
+     * @return list<array{Flag, string, list<Suggestion>}>
+     */
+    private function uncoveredShorts(Trade $trade): array
+    {
+        $uncovered = static fn (PositionView $view): bool => \in_array($view->position->contract->right, $trade->uncovered, true);
+        $tested = array_values(array_filter($this->tested($trade), $uncovered));
+        if ([] === $tested) {
+            return [];
+        }
+
+        $expiry = $tested[0]->position->contract->expiry;
+        $days = TradingCalendar::calendarDays($this->market->state->date, $expiry);
+        $delta = abs($tested[0]->quote->greeks->delta);
+        $premium = array_sum(array_map(static fn (PositionView $view): float => -$view->position->quantity * $view->position->averagePrice * Contract::MULTIPLIER, array_filter($trade->shorts(), $uncovered)));
+        $suggestions = array_filter([
+            $this->roll(Stance::Aggressive, $trade, $tested, $this->shiftTo($expiry, $this->entryExpiry), 0, 'Roll the tested side out to %s, same strike'),
+            $this->order(Stance::Neutral, 'Buy wings 5% out to define the risk', $this->wings($trade)),
+            $this->close(Stance::Defensive, $trade),
+        ]);
+
+        $findings = [];
+        if ($days <= self::EXPIRY_DTE && $tested[0]->quote->intrinsic > 0) {
+            $findings[] = [Flag::Red, \sprintf('%s is in the money with %d days left: assignment and pin risk.', $this->legName($tested[0]), $days), $suggestions];
+        } elseif ($days <= self::MANAGE_DTE) {
+            $findings[] = [Flag::Red, \sprintf('%s is tested (%.2fΔ) inside 21 days: gamma risk grows quickly.', $this->legName($tested[0]), $delta), $suggestions];
+        }
+        if ($premium > 0.005 && $trade->pnl() <= -self::LOSS_MULTIPLE * $premium) {
+            $findings[] = [Flag::Red, \sprintf('The loss is %s the premium of the short options.', self::multiple(-$trade->pnl() / $premium)), $suggestions];
+        }
+        if ($days > self::MANAGE_DTE) {
+            $findings[] = [Flag::Yellow, \sprintf('%s is tested (%.2fΔ).', $this->legName($tested[0]), $delta), $suggestions];
         }
 
         return $findings;

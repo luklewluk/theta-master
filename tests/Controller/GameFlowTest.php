@@ -150,9 +150,71 @@ final class GameFlowTest extends WebTestCase
     {
         $this->startGame();
 
-        $this->client->jsonRequest('POST', '/api/analyze', ['legs' => [['contract' => 'X|bad', 'quantity' => 1]]]);
+        foreach (['X|bad', 'P|2027-13-01|100', 'P|2027-01-45|100'] as $contract) {
+            $this->client->jsonRequest('POST', '/api/analyze', ['legs' => [['contract' => $contract, 'quantity' => 1]]]);
 
+            self::assertResponseStatusCodeSame(422, $contract);
+        }
+    }
+
+    public function testLegsThatCancelOutAreAnalysedAndRefused(): void
+    {
+        $this->startGame();
+        $put = $this->client->request('GET', '/')->filter('.quote-bid button')->last()->attr('data-contract');
+        $legs = [['contract' => $put, 'quantity' => -1], ['contract' => $put, 'quantity' => 1]];
+
+        $analysis = $this->json('/api/analyze', ['legs' => $legs]);
+        self::assertSame('The legs cancel out: there is nothing to trade.', $analysis['order']['rejection']);
+        self::assertSame([], $analysis['legs']);
+        self::assertNull($analysis['curve']);
+
+        $this->client->jsonRequest('POST', '/api/order', ['legs' => $legs]);
         self::assertResponseStatusCodeSame(422);
+        self::assertStringContainsString('cancel out', json_decode($this->client->getResponse()->getContent(), true)['message']);
+    }
+
+    public function testAnOldPageCannotTrade(): void
+    {
+        $this->startGame();
+        $crawler = $this->client->request('GET', '/');
+        $call = $crawler->filter('.quote-ask button')->first()->attr('data-contract');
+        $round = $crawler->filter('[data-controller="ticket"]')->attr('data-ticket-round-value');
+        self::assertSame($round, $crawler->filter('[data-controller="positions"]')->attr('data-positions-round-value'));
+        $order = ['legs' => [['contract' => $call, 'quantity' => 1]], 'round' => $round];
+        self::assertTrue($this->json('/api/order', $order)['filled']);
+        self::assertTrue($this->json('/api/order', $order)['filled'], 'another order on the same day');
+
+        // Another tab moves the game to the next day.
+        $this->client->request('POST', '/advance', ['mode' => 'day']);
+        $exercise = ['contract' => $call, 'quantity' => 1, 'round' => $round];
+        foreach (['/api/order' => $order, '/api/exercise' => $exercise] as $url => $payload) {
+            $this->client->jsonRequest('POST', $url, $payload);
+            self::assertResponseStatusCodeSame(409);
+            self::assertStringContainsString('Reload the page', json_decode($this->client->getResponse()->getContent(), true)['message']);
+        }
+        $crawler = $this->client->request('GET', '/');
+        self::assertSelectorNotExists('.log-list li:contains("Order #3")');
+
+        $order['round'] = $crawler->filter('[data-controller="ticket"]')->attr('data-ticket-round-value');
+        self::assertTrue($this->json('/api/order', $order)['filled'], 'the reloaded page can trade');
+
+        $this->startGame();
+        $this->client->jsonRequest('POST', '/api/order', ['round' => $round] + $order);
+        self::assertResponseStatusCodeSame(409, 'the first day of another game');
+    }
+
+    public function testTheWinRateCountsWholeTrades(): void
+    {
+        $this->startGame();
+        $put = $this->client->request('GET', '/')->filter('.quote-bid button')->last()->attr('data-contract');
+        $winRate = fn (): string => $this->client->request('GET', '/')->filterXPath('//dt[.="Winning trades"]/following-sibling::dd')->text();
+
+        $this->json('/api/order', ['legs' => [['contract' => $put, 'quantity' => -2]]]);
+        $this->json('/api/order', ['legs' => [['contract' => $put, 'quantity' => 1]]]);
+        self::assertSame('– of 0', $winRate(), 'one contract is still open');
+
+        $this->json('/api/order', ['legs' => [['contract' => $put, 'quantity' => 1]]]);
+        self::assertSame('0% of 1', $winRate(), 'the spread and the commissions are lost');
     }
 
     public function testNewGameShowsTheStockAndThePlanAndFoldsTheRest(): void
@@ -300,6 +362,13 @@ final class GameFlowTest extends WebTestCase
 
         self::assertSelectorTextNotContains('main', 'The option chain is modelled');
         self::assertSelectorTextNotContains('main', 'Hidden from you and drawn at random');
+    }
+
+    public function testTheSetupSaysHowTheRealStocksWereChosen(): void
+    {
+        $crawler = $this->client->request('GET', '/new');
+
+        self::assertStringContainsString('companies that are large today', $crawler->filter('[data-setup-target="historicalOnly"]')->text());
     }
 
     public function testHistoricalGameReportsAFailedDownload(): void

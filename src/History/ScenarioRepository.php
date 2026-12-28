@@ -4,9 +4,14 @@ namespace App\History;
 
 use Symfony\Component\DependencyInjection\Attribute\Target;
 use Symfony\Contracts\Cache\CacheInterface;
+use Symfony\Contracts\Cache\ItemInterface;
 
 final class ScenarioRepository
 {
+    /** Longer than a session, so that a running game always has data. */
+    private const int KEEP = 60 * 86400;
+    private const int RETRY = 3600;
+
     /** @var array<string, ScenarioData> */
     private array $loaded = [];
 
@@ -19,7 +24,22 @@ final class ScenarioRepository
 
     public function load(string $symbol): ScenarioData
     {
-        return $this->loaded[$symbol] ??= $this->cache->get('scenario.'.$symbol, fn (): ScenarioData => $this->build($symbol));
+        return $this->loaded[$symbol] ??= $this->cache->get('scenario.'.$symbol, function (ItemInterface $item) use ($symbol): ScenarioData {
+            try {
+                $data = $this->build($symbol);
+            } catch (HistoricalDataUnavailable $exception) {
+                $item->expiresAfter(self::RETRY);
+
+                return $this->cache->get('last.'.$symbol, static fn (): never => throw $exception, 0);
+            }
+
+            // INF replaces the previous copy.
+            return $this->cache->get('last.'.$symbol, static function (ItemInterface $last) use ($data): ScenarioData {
+                $last->expiresAfter(self::KEEP);
+
+                return $data;
+            }, \INF);
+        });
     }
 
     private function build(string $symbol): ScenarioData

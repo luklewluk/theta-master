@@ -6,6 +6,7 @@ use App\Coach\TradeGrouper;
 use App\Pricing\OptionRight;
 use App\Trading\Contract;
 use App\Tests\Support\CoachFixture;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 final class TradeGrouperTest extends TestCase
@@ -53,6 +54,123 @@ final class TradeGrouperTest extends TestCase
         self::assertFalse($trades[0]->undefinedRisk);
         self::assertFalse($trades[0]->isCredit());
         self::assertEqualsWithDelta(-$trades[0]->openCash, $trades[0]->maxLoss, 1e-6);
+    }
+
+    /**
+     * @param list<array{OptionRight, float, int, int, float}> $legs right, strike, days to expiry, quantity and price
+     */
+    #[DataProvider('timeSpreads')]
+    public function testATimeSpreadCountsItsLaterOptionsAtIntrinsicValue(array $legs, string $label, float $openCash, float $maxLoss): void
+    {
+        $game = CoachFixture::game();
+        foreach ($legs as [$right, $strike, $days, $quantity, $price]) {
+            CoachFixture::open($game, CoachFixture::option($game, $right, $strike, $days), $quantity, $price);
+        }
+
+        $trades = TradeGrouper::group(CoachFixture::views($game), $game->snapshot());
+
+        self::assertCount(1, $trades);
+        self::assertSame($label, $trades[0]->label);
+        self::assertEqualsWithDelta($openCash, $trades[0]->openCash, 1e-6);
+        self::assertEqualsWithDelta($maxLoss, $trades[0]->maxLoss, 1e-6);
+    }
+
+    /**
+     * @return iterable<string, array{list<array{OptionRight, float, int, int, float}>, string, float, float}>
+     */
+    public static function timeSpreads(): iterable
+    {
+        $put = OptionRight::Put;
+        $call = OptionRight::Call;
+
+        yield 'credit: the width minus the credit' => [
+            [[$put, 95, 45, -1, 3.0], [$call, 105, 45, -1, 3.0], [$put, 85, 75, 1, 1.5], [$call, 115, 75, 1, 1.5]],
+            'Double diagonal', 300, 1000 - 300,
+        ];
+        yield 'debit: the width plus the debit' => [
+            [[$put, 95, 45, -1, 3.0], [$call, 105, 45, -1, 3.0], [$put, 85, 75, 1, 3.5], [$call, 115, 75, 1, 3.5]],
+            'Double diagonal', -100, 1000 + 100,
+        ];
+        yield 'five contracts' => [
+            [[$put, 95, 45, -5, 3.0], [$call, 105, 45, -5, 3.0], [$put, 85, 75, 5, 1.5], [$call, 115, 75, 5, 1.5]],
+            'Double diagonal', 1500, 5 * 700,
+        ];
+        yield 'one side, the long call further out' => [
+            [[$call, 105, 45, -1, 3.0], [$call, 115, 75, 1, 1.5]],
+            'Call diagonal', 150, 1000 - 150,
+        ];
+        yield 'one side, the long put further out' => [
+            [[$put, 95, 45, -1, 3.0], [$put, 85, 75, 1, 1.5]],
+            'Put diagonal', 150, 1000 - 150,
+        ];
+        yield 'one side, the long call closer: only the debit' => [
+            [[$call, 105, 45, -1, 2.0], [$call, 100, 75, 1, 5.0]],
+            'Call diagonal', -300, 300,
+        ];
+        yield 'the longs are always worth the $10 between their strikes' => [
+            [[$put, 90, 45, -1, 1.0], [$call, 110, 45, -1, 1.0], [$put, 105, 75, 1, 8.0], [$call, 95, 75, 1, 8.0]],
+            'Double diagonal', -1400, 1400 - 1000,
+        ];
+        yield 'two longs for one short: worst at the long strike' => [
+            [[$call, 100, 45, -1, 4.0], [$call, 110, 75, 2, 3.0]],
+            'Call diagonal', -200, 1000 + 200,
+        ];
+    }
+
+    public function testShortsCoveredByLongsInTwoLaterExpiriesAreOneTrade(): void
+    {
+        $game = CoachFixture::game();
+        CoachFixture::open($game, CoachFixture::option($game, OptionRight::Call, 105, 30), -2, 3.0);
+        CoachFixture::open($game, CoachFixture::option($game, OptionRight::Call, 115, 60), 1, 1.5);
+        CoachFixture::open($game, CoachFixture::option($game, OptionRight::Call, 115, 90), 1, 1.8);
+
+        $trades = TradeGrouper::group(CoachFixture::views($game), $game->snapshot());
+
+        self::assertCount(1, $trades);
+        self::assertSame('Call diagonal', $trades[0]->label);
+        self::assertFalse($trades[0]->undefinedRisk);
+        self::assertEqualsWithDelta(2 * 1000 - 270, $trades[0]->maxLoss, 1e-6);
+    }
+
+    public function testALongerExpiryThatIsNotNeededStaysItsOwnTrade(): void
+    {
+        $game = CoachFixture::game();
+        CoachFixture::open($game, CoachFixture::option($game, OptionRight::Call, 105, 30), -1);
+        CoachFixture::open($game, CoachFixture::option($game, OptionRight::Call, 115, 60), 1);
+        CoachFixture::open($game, CoachFixture::option($game, OptionRight::Call, 115, 90), 1);
+
+        $trades = TradeGrouper::group(CoachFixture::views($game), $game->snapshot());
+
+        self::assertSame(['Call diagonal', 'Long call'], array_map(static fn ($trade): string => $trade->label, $trades));
+    }
+
+    public function testALongOptionDoesNotCoverAShortOneThatExpiresLater(): void
+    {
+        $game = CoachFixture::game();
+        CoachFixture::open($game, CoachFixture::option($game, OptionRight::Call, 100, 30), -1, 3.5);
+        CoachFixture::open($game, CoachFixture::option($game, OptionRight::Put, 85, 30), 1, 0.5);
+        CoachFixture::open($game, CoachFixture::option($game, OptionRight::Call, 100, 75), 1, 5.5);
+        CoachFixture::open($game, CoachFixture::option($game, OptionRight::Put, 90, 75), -1, 2.0);
+
+        [$trade] = TradeGrouper::group(CoachFixture::views($game), $game->snapshot());
+
+        self::assertTrue($trade->undefinedRisk, 'the short put is naked once the long put expires');
+        self::assertNull($trade->maxLoss);
+    }
+
+    public function testTheMaxLossOfShortsInTwoExpiriesIsUnknown(): void
+    {
+        $game = CoachFixture::game();
+        CoachFixture::open($game, CoachFixture::option($game, OptionRight::Call, 105, 30), -1, 2.0);
+        CoachFixture::open($game, CoachFixture::option($game, OptionRight::Call, 115, 60), 1, 1.5);
+        CoachFixture::open($game, CoachFixture::option($game, OptionRight::Put, 90, 60), -1, 2.0);
+        CoachFixture::open($game, CoachFixture::option($game, OptionRight::Put, 85, 60), 1, 1.0);
+
+        $trades = TradeGrouper::group(CoachFixture::views($game), $game->snapshot());
+
+        self::assertCount(1, $trades);
+        self::assertFalse($trades[0]->undefinedRisk);
+        self::assertNull($trades[0]->maxLoss, 'the call can lose $10 a share in the first month and the put $5 in the second');
     }
 
     public function testAShortCallOverAPutSpreadIsAReverseJadeLizard(): void

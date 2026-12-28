@@ -27,7 +27,6 @@ final class RiskAnalyzer
     public static function analyze(Game $game, array $legs, bool $includePortfolio, int $daysForward, float $volShift): array
     {
         $market = $game->snapshot();
-        $legs = OrderExecutor::merge($legs);
         $book = [];
         $commission = 0.0;
         $legViews = [];
@@ -95,7 +94,11 @@ final class RiskAnalyzer
 
         $spot = $market->spot();
         $expiry = null;
+        $strikes = [];
         foreach ($book as [$contract]) {
+            if (!$contract->isStock()) {
+                $strikes[] = $contract->strike;
+            }
             if (!$contract->isStock() && (null === $expiry || $contract->expiry < $expiry)) {
                 $expiry = $contract->expiry;
             }
@@ -135,7 +138,7 @@ final class RiskAnalyzer
                 'expiryDate' => $expiry?->format('Y-m-d'),
                 'forwardDate' => $daysForward > 0 ? $market->state->date->modify("+$daysForward days")->format('Y-m-d') : null,
             ],
-            'stats' => self::stats($market, $pnl, $expiryDays, $volShift),
+            'stats' => self::stats($market, $pnl, $strikes, $expiryDays, $volShift),
         ];
     }
 
@@ -143,10 +146,11 @@ final class RiskAnalyzer
      * Max profit and loss, breakevens and probability of profit at the first expiry.
      *
      * @param callable(float, int, float): float $pnl
+     * @param list<float>                        $strikes the P&L at expiry has its corners there
      *
      * @return array<string, mixed>
      */
-    private static function stats(MarketSnapshot $market, callable $pnl, int $days, float $volShift): array
+    private static function stats(MarketSnapshot $market, callable $pnl, array $strikes, int $days, float $volShift): array
     {
         $spot = $market->spot();
         $t = max($days, 1) / 365;
@@ -174,7 +178,7 @@ final class RiskAnalyzer
             }
         }
 
-        $extremes = array_merge($values, [$pnl($spot * 1e-4, $days, $volShift), $pnl($spot * 4, $days, $volShift)]);
+        $extremes = array_merge($values, array_map(static fn (float $price): float => $pnl($price, $days, $volShift), [$spot * 1e-4, ...$strikes, $spot * 4]));
         $far = $pnl($spot * 8, $days, $volShift);
         $farther = $pnl($spot * 16, $days, $volShift);
         $max = max($extremes);

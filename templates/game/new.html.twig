@@ -18,7 +18,7 @@
                         <option value="{{ source.value }}" {{ source == config.market ? 'selected' }}>{{ source.label }}</option>
                     {% endfor %}
                 </select>
-                <small data-setup-target="historicalOnly">A real US stock or fund between 2008 and today. Prices are real, dates move to today, and the name is hidden until you end the game. The first start downloads the data, which takes a few seconds.</small>
+                <small data-setup-target="historicalOnly">A real US stock or fund between 2008 and today. Prices are real, dates move to today, and the name is hidden until you end the game. The first start downloads the data, which takes a few seconds. The stocks are all companies that are large today, so selling puts looks safer than it was.</small>
             </label>
             <label>Goal
                 <select name="goal" data-setup-target="goal" data-action="setup#planChanged">

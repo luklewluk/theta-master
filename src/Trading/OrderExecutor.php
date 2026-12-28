@@ -17,9 +17,14 @@ final class OrderExecutor
      */
     public static function preview(Portfolio $portfolio, MarketSnapshot $market, Commissions $commissions, array $legs): ExecutionPreview
     {
+        $requested = $legs;
         $legs = self::merge($legs);
         $marginBefore = MarginCalculator::requirement($portfolio->positions, $market);
-        $rejection = self::validate($market, $legs);
+        $rejection = [] === $legs && [] !== $requested ? 'The legs cancel out: there is nothing to trade.' : self::validate($portfolio, $market, $legs);
+        if (null !== $rejection) {
+            // A contract that is not listed can have no price, such as a strike of 0.
+            $legs = [];
+        }
 
         $after = clone $portfolio;
         $fills = [];
@@ -82,7 +87,7 @@ final class OrderExecutor
     /**
      * @param list<OrderLeg> $legs
      */
-    private static function validate(MarketSnapshot $market, array $legs): ?string
+    private static function validate(Portfolio $portfolio, MarketSnapshot $market, array $legs): ?string
     {
         if ([] === $legs) {
             return 'The order has no legs.';
@@ -98,8 +103,12 @@ final class OrderExecutor
             if ($contract->expiry <= $market->state->date) {
                 return sprintf('The %s series has expired.', $contract->expiry->format('Y-m-d'));
             }
-            if ($contract->strike <= 0) {
-                return 'The strike must be positive.';
+            $held = $portfolio->strikes($contract->expiry);
+            if ([] === $held && !\in_array($contract->expiry, $market->expiries())) {
+                return sprintf('There is no %s expiry.', $contract->expiry->format('Y-m-d'));
+            }
+            if (!\in_array($contract->strike, $market->strikes($contract->expiry, $held), true)) {
+                return sprintf('There is no %s strike for %s.', Contract::formatStrike($contract->strike), $contract->expiry->format('Y-m-d'));
             }
         }
 

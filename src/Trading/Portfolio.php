@@ -40,6 +40,24 @@ final class Portfolio
     }
 
     /**
+     * Strikes of the open positions in an expiry. They stay in the chain when the market no longer lists them.
+     *
+     * @return list<float>
+     */
+    public function strikes(\DateTimeImmutable $expiry): array
+    {
+        $strikes = [];
+        foreach ($this->positions as $position) {
+            if ($position->contract->expiry?->format('Y-m-d') === $expiry->format('Y-m-d')) {
+                $strikes[] = $position->contract->strike;
+            }
+        }
+        sort($strikes);
+
+        return $strikes;
+    }
+
+    /**
      * Books a fill: nets it against the open position, realizes P&L on the closed part and moves cash.
      */
     public function apply(Contract $contract, int $quantity, float $price, float $commission, FillKind $kind, int $day, \DateTimeImmutable $date, ?int $orderId = null): Fill

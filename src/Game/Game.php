@@ -36,8 +36,6 @@ final class Game
     public bool $crashArmed = false;
     /** The last crash that started. */
     public ?StressTest $stress = null;
-    /** Prices of a historical game over the real ones since the last crash, without {@see Scenario::$priceScale}. */
-    public float $stressPriceFactor = 1.0;
 
     public function __construct(
         public readonly string $id,
@@ -62,6 +60,12 @@ final class Game
     public function targetDelta(): float
     {
         return $this->targetDelta ?? $this->goal->targetDelta($this->direction);
+    }
+
+    /** One trading day of this game. A page sends it back, so that an old page cannot trade at prices it does not show. */
+    public function round(): string
+    {
+        return $this->id.'.'.$this->day;
     }
 
     public function snapshot(): MarketSnapshot

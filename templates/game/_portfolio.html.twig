@@ -1,7 +1,8 @@
 <section class="sheet portfolio" aria-labelledby="portfolio-title"
          data-controller="positions"
          data-positions-roll-url-value="{{ path('api_roll') }}"
-         data-positions-exercise-url-value="{{ path('api_exercise') }}">
+         data-positions-exercise-url-value="{{ path('api_exercise') }}"
+         data-positions-round-value="{{ game.round }}">
     <h2 id="portfolio-title" class="sheet-title">Portfolio</h2>
 
     <dl class="account">
@@ -16,7 +17,7 @@
         <div><dt>Interest and dividends</dt><dd>{{ (account.interest + account.dividends)|money(2, true) }}</dd></div>
         <div><dt>Max drawdown</dt><dd>{{ performance.maxDrawdown|pct(1) }}</dd></div>
         <div><dt>Sharpe ratio</dt><dd>{{ performance.sharpe|num(2) }}</dd></div>
-        <div><dt>Winning closes</dt><dd>{{ performance.winRate is null ? '–' : performance.winRate|pct(0) }} <span class="sub">of {{ performance.closingFills }}</span></dd></div>
+        <div><dt>Winning trades</dt><dd>{{ performance.winRate is null ? '–' : performance.winRate|pct(0) }} <span class="sub">of {{ performance.closedTrades }}</span></dd></div>
     </dl>
 
     <h3 class="sub-title">Portfolio greeks</h3>
