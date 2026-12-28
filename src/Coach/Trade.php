@@ -30,6 +30,8 @@ final readonly class Trade
         public bool $timeSpread,
         /** Best profit at expiry, null when it is unbounded or unknown (a time spread, or shares). */
         public ?float $maxProfit = null,
+        /** @var list<OptionRight> sides with a short option that nothing covers */
+        public array $uncovered = [],
     ) {
     }
 

@@ -515,6 +515,59 @@ final class CoachTest extends TestCase
         self::assertSame('The trade made 30% of the debit: consider taking it.', $trade->reasons[0]);
     }
 
+    #[TestWith([98, 45, Flag::Green, '−'], 'untested')]
+    #[TestWith([88, 45, Flag::Yellow, 'The short 90 put is tested (0.55Δ).'], 'tested')]
+    #[TestWith([75, 45, Flag::Red, 'The loss is 5.2× the premium of the short options.'], 'a big loss')]
+    #[TestWith([90, 18, Flag::Red, 'The short 90 put is tested (0.48Δ) inside 21 days: gamma risk grows quickly.'], 'tested near expiry')]
+    #[TestWith([85, 4, Flag::Red, 'The short 90 put is in the money with 4 days left: assignment and pin risk.'], 'in the money at expiry')]
+    public function testAnUncoveredShortPutIsWatchedWhenTheTradeWasOpenedForADebit(int $spot, int $days, Flag $flag, string $reason): void
+    {
+        // A debit of $50. The short put brought $300.
+        $game = CoachFixture::game(state: MarketFixture::state(spot: $spot));
+        $put = CoachFixture::option($game, OptionRight::Put, 90, $days);
+        CoachFixture::open($game, $put, -1, 3.00);
+        CoachFixture::open($game, CoachFixture::option($game, OptionRight::Call, 105, $days), 1, 3.50);
+
+        $trade = $this->review($game)->items[1];
+
+        self::assertSame('Undefined', $trade->metrics['Max loss']);
+        self::assertSame($flag, $trade->flag);
+        self::assertStringStartsWith($reason, $trade->reasons[0]);
+        if (Flag::Green !== $flag) {
+            self::assertCount(2, $this->stance($trade, Stance::Defensive)->legs, 'close the trade');
+            $wing = $this->stance($trade, Stance::Neutral)->legs;
+            self::assertSame(1, $wing[0]['quantity']);
+            self::assertLessThan(90, Contract::fromKey($wing[0]['contract'])->strike);
+        }
+    }
+
+    public function testTheDecayOfALongCallIsNotTheRiskOfTheShortPut(): void
+    {
+        $game = CoachFixture::game();
+        CoachFixture::open($game, CoachFixture::option($game, OptionRight::Put, 90, 45), -1, 1.50);
+        CoachFixture::open($game, CoachFixture::option($game, OptionRight::Call, 105, 45), 1, 7.00);
+
+        $trade = $this->review($game)->items[1];
+
+        self::assertStringStartsWith('−', $trade->metrics['P&L']);
+        self::assertSame(Flag::Green, $trade->flag, 'the put is far from the money');
+    }
+
+    public function testOnlyTheUncoveredSideIsWatched(): void
+    {
+        // The later 100 call covers the short one. Nothing covers the later 90 put once the 85 put expires.
+        $game = CoachFixture::game(state: MarketFixture::state(spot: 104));
+        CoachFixture::open($game, CoachFixture::option($game, OptionRight::Call, 100, 30), -1, 3.50);
+        CoachFixture::open($game, CoachFixture::option($game, OptionRight::Put, 85, 30), 1, 0.50);
+        CoachFixture::open($game, CoachFixture::option($game, OptionRight::Call, 100, 75), 1, 5.50);
+        CoachFixture::open($game, CoachFixture::option($game, OptionRight::Put, 90, 75), -1, 2.00);
+
+        $trade = $this->review($game)->items[1];
+
+        self::assertSame('Undefined', $trade->metrics['Max loss']);
+        self::assertSame(Flag::Green, $trade->flag, 'the short call is tested, but covered');
+    }
+
     public function testTheGoalDeltaFollowsTheDirection(): void
     {
         $game = CoachFixture::game(TradingGoal::Acquire, Direction::Bearish);

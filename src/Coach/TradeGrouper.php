@@ -160,12 +160,11 @@ final class TradeGrouper
         }
 
         $shareQuantity = $shares?->position->quantity ?? 0;
-        $undefined = self::uncovered($options, OptionRight::Call, max(0, intdiv($shareQuantity, Contract::MULTIPLIER)))
-            || self::uncovered($options, OptionRight::Put, max(0, intdiv(-$shareQuantity, Contract::MULTIPLIER)));
+        $uncovered = array_values(array_filter(OptionRight::cases(), static fn (OptionRight $right): bool => self::uncovered($options, $right, max(0, intdiv(OptionRight::Call === $right ? $shareQuantity : -$shareQuantity, Contract::MULTIPLIER)))));
 
         $legs = array_map(static fn (PositionView $view): array => [$view->position->contract, $view->position->quantity], $options);
         $maxLoss = null;
-        if (!$undefined && null === $shares && [] !== $options) {
+        if ([] === $uncovered && null === $shares && [] !== $options) {
             // Shorts of two expiries can both lose, at different prices of the stock.
             $shortExpiries = array_unique(array_map(static fn (array $leg): string => $leg[0]->expiry->format('Y-m-d'), array_filter($legs, static fn (array $leg): bool => $leg[1] < 0)));
             $maxLoss = \count($shortExpiries) > 1 ? null : self::maxLoss($legs, $openCash);
@@ -181,9 +180,10 @@ final class TradeGrouper
             $openCash,
             $closeCash,
             $maxLoss,
-            $undefined,
+            [] !== $uncovered,
             $timeSpread,
             $maxProfit,
+            $uncovered,
         );
     }
 
