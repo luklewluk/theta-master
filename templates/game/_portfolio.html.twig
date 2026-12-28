@@ -16,7 +16,7 @@
         <div><dt>Interest and dividends</dt><dd>{{ (account.interest + account.dividends)|money(2, true) }}</dd></div>
         <div><dt>Max drawdown</dt><dd>{{ performance.maxDrawdown|pct(1) }}</dd></div>
         <div><dt>Sharpe ratio</dt><dd>{{ performance.sharpe|num(2) }}</dd></div>
-        <div><dt>Winning closes</dt><dd>{{ performance.winRate is null ? '–' : performance.winRate|pct(0) }} <span class="sub">of {{ performance.closingFills }}</span></dd></div>
+        <div><dt>Winning trades</dt><dd>{{ performance.winRate is null ? '–' : performance.winRate|pct(0) }} <span class="sub">of {{ performance.closedTrades }}</span></dd></div>
     </dl>
 
     <h3 class="sub-title">Portfolio greeks</h3>

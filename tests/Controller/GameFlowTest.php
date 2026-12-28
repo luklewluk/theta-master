@@ -171,6 +171,20 @@ final class GameFlowTest extends WebTestCase
         self::assertStringContainsString('cancel out', json_decode($this->client->getResponse()->getContent(), true)['message']);
     }
 
+    public function testTheWinRateCountsWholeTrades(): void
+    {
+        $this->startGame();
+        $put = $this->client->request('GET', '/')->filter('.quote-bid button')->last()->attr('data-contract');
+        $winRate = fn (): string => $this->client->request('GET', '/')->filterXPath('//dt[.="Winning trades"]/following-sibling::dd')->text();
+
+        $this->json('/api/order', ['legs' => [['contract' => $put, 'quantity' => -2]]]);
+        $this->json('/api/order', ['legs' => [['contract' => $put, 'quantity' => 1]]]);
+        self::assertSame('– of 0', $winRate(), 'one contract is still open');
+
+        $this->json('/api/order', ['legs' => [['contract' => $put, 'quantity' => 1]]]);
+        self::assertSame('0% of 1', $winRate(), 'the spread and the commissions are lost');
+    }
+
     public function testNewGameShowsTheStockAndThePlanAndFoldsTheRest(): void
     {
         $crawler = $this->client->request('GET', '/new');

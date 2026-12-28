@@ -8,6 +8,7 @@ use App\Market\CrashPath;
 use App\Market\MarketSnapshot;
 use App\Market\TradingCalendar;
 use App\Market\VolSurface;
+use App\Trading\ClosedTrades;
 use App\Trading\MarginCalculator;
 use App\Trading\Strategy;
 
@@ -219,14 +220,14 @@ final class DashboardBuilder
             $sharpe = $sd > 0 ? ($mean - $game->params->riskFreeRate / 252) / $sd * sqrt(252) : null;
         }
 
-        $closed = array_filter($game->portfolio->fills, static fn ($fill): bool => 0.0 !== $fill->realizedPnl);
-        $wins = array_filter($closed, static fn ($fill): bool => $fill->realizedPnl > 0);
+        $closed = ClosedTrades::pnl($game->portfolio->fills);
+        $wins = array_filter($closed, static fn (float $pnl): bool => $pnl > 0);
 
         return [
             'return' => $game->config->startingCash > 0 ? (end($values) ?: $game->config->startingCash) / $game->config->startingCash - 1 : 0.0,
             'maxDrawdown' => $drawdown,
             'sharpe' => $sharpe,
-            'closingFills' => \count($closed),
+            'closedTrades' => \count($closed),
             'winRate' => [] === $closed ? null : \count($wins) / \count($closed),
         ];
     }
