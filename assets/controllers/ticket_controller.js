@@ -17,7 +17,7 @@ export default class extends Controller {
     static targets = ['legs', 'empty', 'clear', 'result', 'figures', 'greeks', 'chart', 'withPortfolio', 'error', 'submit', 'previewLabel',
         'builder', 'strategy', 'frontExpiry', 'backExpiry', 'backExpiryField', 'center', 'width', 'quantity'];
 
-    static values = { analyzeUrl: String, orderUrl: String, strategyUrl: String, expiries: Array, ticker: String, spot: Number, active: Boolean };
+    static values = { analyzeUrl: String, orderUrl: String, strategyUrl: String, expiries: Array, ticker: String, spot: Number, round: String, active: Boolean };
 
     connect() {
         this.legs = [];
@@ -405,7 +405,7 @@ export default class extends Controller {
     async submit() {
         this.sending = true;
         this.updateSubmit();
-        const result = await postJson(this.orderUrlValue, { legs: this.legs });
+        const result = await postJson(this.orderUrlValue, { legs: this.legs, round: this.roundValue });
         if (!result.ok) {
             this.sending = false;
             this.unconfirmed = result.status === 0 || result.status >= 500;

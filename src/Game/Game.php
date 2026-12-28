@@ -64,6 +64,12 @@ final class Game
         return $this->targetDelta ?? $this->goal->targetDelta($this->direction);
     }
 
+    /** One trading day of this game. A page sends it back, so that an old page cannot trade at prices it does not show. */
+    public function round(): string
+    {
+        return $this->id.'.'.$this->day;
+    }
+
     public function snapshot(): MarketSnapshot
     {
         return new MarketSnapshot($this->market, $this->params, $this->config->spread->factor());

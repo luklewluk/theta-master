@@ -171,6 +171,36 @@ final class GameFlowTest extends WebTestCase
         self::assertStringContainsString('cancel out', json_decode($this->client->getResponse()->getContent(), true)['message']);
     }
 
+    public function testAnOldPageCannotTrade(): void
+    {
+        $this->startGame();
+        $crawler = $this->client->request('GET', '/');
+        $call = $crawler->filter('.quote-ask button')->first()->attr('data-contract');
+        $round = $crawler->filter('[data-controller="ticket"]')->attr('data-ticket-round-value');
+        self::assertSame($round, $crawler->filter('[data-controller="positions"]')->attr('data-positions-round-value'));
+        $order = ['legs' => [['contract' => $call, 'quantity' => 1]], 'round' => $round];
+        self::assertTrue($this->json('/api/order', $order)['filled']);
+        self::assertTrue($this->json('/api/order', $order)['filled'], 'another order on the same day');
+
+        // Another tab moves the game to the next day.
+        $this->client->request('POST', '/advance', ['mode' => 'day']);
+        $exercise = ['contract' => $call, 'quantity' => 1, 'round' => $round];
+        foreach (['/api/order' => $order, '/api/exercise' => $exercise] as $url => $payload) {
+            $this->client->jsonRequest('POST', $url, $payload);
+            self::assertResponseStatusCodeSame(409);
+            self::assertStringContainsString('Reload the page', json_decode($this->client->getResponse()->getContent(), true)['message']);
+        }
+        $crawler = $this->client->request('GET', '/');
+        self::assertSelectorNotExists('.log-list li:contains("Order #3")');
+
+        $order['round'] = $crawler->filter('[data-controller="ticket"]')->attr('data-ticket-round-value');
+        self::assertTrue($this->json('/api/order', $order)['filled'], 'the reloaded page can trade');
+
+        $this->startGame();
+        $this->client->jsonRequest('POST', '/api/order', ['round' => $round] + $order);
+        self::assertResponseStatusCodeSame(409, 'the first day of another game');
+    }
+
     public function testTheWinRateCountsWholeTrades(): void
     {
         $this->startGame();

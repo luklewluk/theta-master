@@ -40,6 +40,9 @@ final class ApiController extends AbstractController
     public function order(#[MapRequestPayload] OrderInput $input): JsonResponse
     {
         $game = $this->game();
+        if (null !== $input->round && $game->round() !== $input->round) {
+            return $this->oldPage();
+        }
         $result = $this->engine->placeOrder($game, LegInput::toLegs($input->legs));
         if (!$result->accepted()) {
             return $this->json(['filled' => false, 'message' => $result->rejection], 422);
@@ -56,6 +59,9 @@ final class ApiController extends AbstractController
     public function exercise(#[MapRequestPayload] ExerciseInput $input): JsonResponse
     {
         $game = $this->game();
+        if (null !== $input->round && $game->round() !== $input->round) {
+            return $this->oldPage();
+        }
         $error = $this->engine->exercise($game, $input->contract, $input->quantity);
         if (null !== $error) {
             return $this->json(['message' => $error], 422);
@@ -96,5 +102,10 @@ final class ApiController extends AbstractController
     private function game(): Game
     {
         return $this->storage->load() ?? throw new ConflictHttpException('There is no game in this session. Start a new game.');
+    }
+
+    private function oldPage(): JsonResponse
+    {
+        return $this->json(['message' => 'The game has moved on since this page was loaded. Reload the page.'], 409);
     }
 }

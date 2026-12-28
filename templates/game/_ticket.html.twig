@@ -6,6 +6,7 @@
          data-ticket-expiries-value="{{ ticketExpiries|json_encode }}"
          data-ticket-ticker-value="{{ game.ticker }}"
          data-ticket-spot-value="{{ market.spot }}"
+         data-ticket-round-value="{{ game.round }}"
          data-ticket-active-value="{{ game.isActive ? 'true' : 'false' }}"
          data-action="ticket:add@window->ticket#add ticket:load@window->ticket#load ticket:move@window->ticket#move ticket:preview@window->ticket#preview chain:ready@window->ticket#broadcast">
     <div class="ticket-head">

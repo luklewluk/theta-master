@@ -1,7 +1,8 @@
 <section class="sheet portfolio" aria-labelledby="portfolio-title"
          data-controller="positions"
          data-positions-roll-url-value="{{ path('api_roll') }}"
-         data-positions-exercise-url-value="{{ path('api_exercise') }}">
+         data-positions-exercise-url-value="{{ path('api_exercise') }}"
+         data-positions-round-value="{{ game.round }}">
     <h2 id="portfolio-title" class="sheet-title">Portfolio</h2>
 
     <dl class="account">

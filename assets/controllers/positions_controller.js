@@ -5,7 +5,7 @@ import { errorMessage, postJson } from '../lib/format.js';
 /* Close, roll and exercise open positions. Close and roll fill the order ticket. */
 export default class extends Controller {
     static targets = ['select', 'bulk', 'count', 'expiryShift', 'strikeShift', 'error'];
-    static values = { rollUrl: String, exerciseUrl: String };
+    static values = { rollUrl: String, exerciseUrl: String, round: String };
 
     selectionChanged() {
         const count = this.selected().length;
@@ -56,7 +56,7 @@ export default class extends Controller {
             }, 4000);
             return;
         }
-        const result = await postJson(this.exerciseUrlValue, { contract: button.dataset.contract, quantity: Number(button.dataset.quantity) });
+        const result = await postJson(this.exerciseUrlValue, { contract: button.dataset.contract, quantity: Number(button.dataset.quantity), round: this.roundValue });
         if (!result.ok) {
             this.showError(errorMessage(result));
             return;
