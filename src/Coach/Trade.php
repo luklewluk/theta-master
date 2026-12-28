@@ -28,7 +28,7 @@ final readonly class Trade
         public ?float $maxLoss,
         public bool $undefinedRisk,
         public bool $timeSpread,
-        /** Best profit at expiry, null when it is unbounded or unknown (a time spread, or shares). */
+        /** Best profit at expiry, for a time spread an estimate at its first expiry. Null when it is unbounded or unknown (shares). */
         public ?float $maxProfit = null,
         /** @var list<OptionRight> sides with a short option that nothing covers */
         public array $uncovered = [],
@@ -60,6 +60,12 @@ final readonly class Trade
         return !$this->isCredit() && null !== $this->maxLoss && $this->maxLoss > -$this->openCash + 0.005;
     }
 
+    /** A profit of a time spread that risks more than its debit is measured against its peak, a loss against its max loss. */
+    private function profitsTowardsPeak(): bool
+    {
+        return $this->timeSpread && $this->risksMoreThanTheDebit() && $this->pnl() > 0 && $this->maxProfit > 0.005;
+    }
+
     /** P&L as a fraction of what a credit trade can make, or of what a debit trade can lose. */
     public function profitPct(): ?float
     {
@@ -69,6 +75,7 @@ final readonly class Trade
 
         return $this->pnl() / match (true) {
             $this->isCredit() => $this->maxGain(),
+            $this->profitsTowardsPeak() => $this->maxProfit,
             $this->risksMoreThanTheDebit() => $this->maxLoss,
             default => -$this->openCash,
         };
@@ -78,6 +85,7 @@ final readonly class Trade
     public function profitBase(): string
     {
         return match (true) {
+            $this->profitsTowardsPeak() => 'max profit',
             $this->risksMoreThanTheDebit() => 'max loss',
             !$this->isCredit() => 'debit',
             abs($this->maxGain() - $this->openCash) > 0.005 => 'max profit',

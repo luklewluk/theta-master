@@ -15,6 +15,7 @@ use App\Game\Game;
 use App\Game\TradingGoal;
 use App\Market\EarningsEvent;
 use App\Market\TradingCalendar;
+use App\Pricing\AmericanPricer;
 use App\Pricing\OptionRight;
 use App\Tests\Support\CoachFixture;
 use App\Tests\Support\MarketFixture;
@@ -497,7 +498,40 @@ final class CoachTest extends TestCase
         $trade = $this->review($game)->items[1];
 
         self::assertSame(Flag::Green, $trade->flag);
-        self::assertStringStartsWith(\sprintf('+%d%% of the max loss so far, ', round($pnl / 510 * 100)), $trade->reasons[0]);
+        self::assertStringStartsWith(\sprintf('+%d%% of the max profit so far, ', round($pnl / $this->doubleDiagonalPeak($game) * 100)), $trade->reasons[0]);
+    }
+
+    /** A quarter of the max loss can be more than a wide diagonal ever makes. */
+    #[TestWith([11, 45, false, 'The trade made 26% of the max profit: consider taking it.'], 'opened for a debit')]
+    #[TestWith([45, 75, true, '26% of the max profit is in: take it and free the buying power.'], 'opened for a credit')]
+    public function testADoubleDiagonalTakesProfitAtAQuarterOfItsPeak(int $front, int $back, bool $credit, string $reason): void
+    {
+        $game = CoachFixture::game(state: MarketFixture::state(vol: 0.5));
+        $value = $this->openDoubleDiagonal($game, 0.0, 0.0, $front, $back);
+        $peak = $this->doubleDiagonalPeak($game);
+        // The opening cash c that solves value + c = 26% of (peak + c).
+        $cash = (0.26 * $peak - $value) / 0.74;
+        self::assertSame($credit, $cash > 0);
+        $game = CoachFixture::game(state: MarketFixture::state(vol: 0.5));
+        $this->openDoubleDiagonal($game, 5.00, 5.00 - $cash / 200, $front, $back);
+
+        $trade = $this->review($game)->items[1];
+
+        self::assertContains($reason, $trade->reasons);
+        self::assertSame(Flag::Yellow, $trade->flag);
+    }
+
+    public function testACreditDiagonalDoesNotTakeProfitOnItsSmallCredit(): void
+    {
+        $game = CoachFixture::game(state: MarketFixture::state(vol: 0.4));
+        // A credit of $10 and a profit of $29: more than the credit, and about a tenth of the peak.
+        $pnl = $this->openDoubleDiagonal($game, 2.00, 1.95);
+        self::assertGreaterThan(10, $pnl);
+
+        $trade = $this->review($game)->items[1];
+
+        self::assertSame(Flag::Green, $trade->flag);
+        self::assertStringStartsWith(\sprintf('+%d%% of the max profit so far, ', round($pnl / $this->doubleDiagonalPeak($game) * 100)), $trade->reasons[0]);
     }
 
     public function testACalendarIsMeasuredAgainstItsDebit(): void
@@ -760,16 +794,16 @@ final class CoachTest extends TestCase
     }
 
     /**
-     * Sells the 90 put and the 110 call at about 45 days and buys the 85 put and the 115 call a month later.
+     * Sells the 90 put and the 110 call and buys the 85 put and the 115 call of a later expiry.
      *
      * @return float P&L of closing the trade at the bid and ask of today
      */
-    private function openDoubleDiagonal(Game $game, float $shortPrice, float $longPrice): float
+    private function openDoubleDiagonal(Game $game, float $shortPrice, float $longPrice, int $frontDays = 45, int $backDays = 75): float
     {
         $pnl = 0.0;
         foreach ([[OptionRight::Put, 90, 85], [OptionRight::Call, 110, 115]] as [$right, $short, $long]) {
-            $front = CoachFixture::option($game, $right, $short, 45);
-            $back = CoachFixture::option($game, $right, $long, 75);
+            $front = CoachFixture::option($game, $right, $short, $frontDays);
+            $back = CoachFixture::option($game, $right, $long, $backDays);
             self::assertSame([(float) $short, (float) $long], [$front->strike, $back->strike]);
             CoachFixture::open($game, $front, -1, $shortPrice);
             CoachFixture::open($game, $back, 1, $longPrice);
@@ -777,6 +811,27 @@ final class CoachTest extends TestCase
         }
 
         return $pnl;
+    }
+
+    /** P&L at the first expiry with the stock at the better short strike: the shorts are worth nothing there. */
+    private function doubleDiagonalPeak(Game $game): float
+    {
+        $market = $game->snapshot();
+        $positions = array_values($game->portfolio->positions);
+        $first = min(array_map(static fn (Position $position): \DateTimeImmutable => $position->contract->expiry, $positions));
+        $peak = -\INF;
+        foreach ([90.0, 110.0] as $spot) {
+            $pnl = 0.0;
+            foreach ($positions as $position) {
+                $contract = $position->contract;
+                $t = TradingCalendar::yearFraction($first, $contract->expiry);
+                $value = $t > 0 ? AmericanPricer::price($contract->right, $spot, $contract->strike, $t, $market->params->riskFreeRate, $market->params->dividendYield, $market->iv($contract)) : 0.0;
+                $pnl += 100 * $position->quantity * ($value - $position->averagePrice);
+            }
+            $peak = max($peak, $pnl);
+        }
+
+        return $peak;
     }
 
     /** The suggestion whose legs sit in two expiries. */

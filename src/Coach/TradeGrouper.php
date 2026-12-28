@@ -104,6 +104,31 @@ final class TradeGrouper
     }
 
     /**
+     * Best P&L of a time spread at its first expiry, estimated at today's implied volatility, or null when it has more
+     * longs than shorts. Between the strikes the P&L of the later longs is convex, so the peak is at a strike.
+     *
+     * @param list<PositionView> $options
+     */
+    private static function peak(array $options, float $openCash, \DateTimeImmutable $expiry, MarketSnapshot $market): ?float
+    {
+        if (self::net($options, OptionRight::Call) > 0 || self::net($options, OptionRight::Put) > 0) {
+            return null;
+        }
+
+        $days = TradingCalendar::calendarDays($market->state->date, $expiry);
+        $peak = -\INF;
+        foreach (array_unique(array_map(static fn (PositionView $view): float => $view->position->contract->strike, $options)) as $strike) {
+            $pnl = $openCash;
+            foreach ($options as $view) {
+                $pnl += $view->position->quantity * Contract::MULTIPLIER * $market->value($view->position->contract, $strike / $market->spot(), 1.0, $days);
+            }
+            $peak = max($peak, $pnl);
+        }
+
+        return $peak;
+    }
+
+    /**
      * @param list<array{Contract, int}> $legs
      */
     private static function netCalls(array $legs): int
@@ -169,7 +194,10 @@ final class TradeGrouper
             $shortExpiries = array_unique(array_map(static fn (array $leg): string => $leg[0]->expiry->format('Y-m-d'), array_filter($legs, static fn (array $leg): bool => $leg[1] < 0)));
             $maxLoss = \count($shortExpiries) > 1 ? null : self::maxLoss($legs, $openCash);
         }
-        $maxProfit = null === $shares && [] !== $options && !$timeSpread ? self::maxProfit($legs, $openCash) : null;
+        $maxProfit = null;
+        if (null === $shares && [] !== $options) {
+            $maxProfit = $timeSpread ? ([] === $uncovered ? self::peak($options, $openCash, $expiry, $market) : null) : self::maxProfit($legs, $openCash);
+        }
 
         return new Trade(
             self::label($options, $shareQuantity, $timeSpread, $openCash),

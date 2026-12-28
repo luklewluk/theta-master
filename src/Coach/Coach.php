@@ -27,7 +27,7 @@ final class Coach
     public const int MANAGE_DTE = 21;
     public const int EXPIRY_DTE = 5;
     public const float PROFIT_TARGET = 0.50;
-    /** Straddles, iron butterflies and calendars move less before they are worth taking. */
+    /** Straddles, iron butterflies and time spreads move less before they are worth taking. */
     public const float SHORT_PROFIT_TARGET = 0.25;
     public const float LOSS_MULTIPLE = 2.0;
     public const float TESTED_DELTA = 0.40;
@@ -247,7 +247,7 @@ final class Coach
         $profit = $trade->profitPct() ?? 0.0;
         $itm = array_values(array_filter($trade->shorts(), static fn (PositionView $view): bool => $view->quote->intrinsic > 0));
         $tested = $this->tested($trade);
-        $profitTarget = \in_array($trade->label, self::PINNED, true) ? self::SHORT_PROFIT_TARGET : self::PROFIT_TARGET;
+        $profitTarget = $trade->timeSpread || \in_array($trade->label, self::PINNED, true) ? self::SHORT_PROFIT_TARGET : self::PROFIT_TARGET;
 
         if ([] !== $itm && $dte <= self::EXPIRY_DTE) {
             $puts = [] === array_filter($itm, static fn (PositionView $view): bool => OptionRight::Call === $view->position->contract->right);
