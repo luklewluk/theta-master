@@ -24,13 +24,7 @@ final class ChainProvider
      */
     public function chain(Game $game, \DateTimeImmutable $expiry): array
     {
-        $extra = [];
-        foreach ($game->portfolio->positions as $position) {
-            if ($position->contract->expiry?->format('Y-m-d') === $expiry->format('Y-m-d')) {
-                $extra[] = $position->contract->strike;
-            }
-        }
-        sort($extra);
+        $extra = $game->portfolio->strikes($expiry);
         $key = sprintf('chain.%s.%d.%s.%s', $game->id, $game->day, $expiry->format('Ymd'), md5(implode(',', $extra)));
 
         return $this->cache->get($key, static function (ItemInterface $item) use ($game, $expiry, $extra): array {

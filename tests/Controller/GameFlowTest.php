@@ -150,9 +150,11 @@ final class GameFlowTest extends WebTestCase
     {
         $this->startGame();
 
-        $this->client->jsonRequest('POST', '/api/analyze', ['legs' => [['contract' => 'X|bad', 'quantity' => 1]]]);
+        foreach (['X|bad', 'P|2027-13-01|100', 'P|2027-01-45|100'] as $contract) {
+            $this->client->jsonRequest('POST', '/api/analyze', ['legs' => [['contract' => $contract, 'quantity' => 1]]]);
 
-        self::assertResponseStatusCodeSame(422);
+            self::assertResponseStatusCodeSame(422, $contract);
+        }
     }
 
     public function testLegsThatCancelOutAreAnalysedAndRefused(): void
