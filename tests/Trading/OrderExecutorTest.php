@@ -79,6 +79,18 @@ final class OrderExecutorTest extends TestCase
         self::assertEquals([new OrderLeg($call, 3)], $legs);
     }
 
+    public function testRefusesLegsThatCancelOut(): void
+    {
+        $portfolio = new Portfolio(100_000);
+        $call = TradingFixture::call(100);
+
+        $result = OrderExecutor::execute($portfolio, TradingFixture::market(), new Commissions(0.65, 0.0), [new OrderLeg($call, 1), new OrderLeg($call, -1)], 0, 1);
+
+        self::assertSame('The legs cancel out: there is nothing to trade.', $result->rejection);
+        self::assertSame([], $result->fills);
+        self::assertSame(100_000.0, $portfolio->cash);
+    }
+
     public function testRefusesExpiredSeries(): void
     {
         $market = TradingFixture::market(date: '2027-03-01');

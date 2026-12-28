@@ -27,7 +27,6 @@ final class RiskAnalyzer
     public static function analyze(Game $game, array $legs, bool $includePortfolio, int $daysForward, float $volShift): array
     {
         $market = $game->snapshot();
-        $legs = OrderExecutor::merge($legs);
         $book = [];
         $commission = 0.0;
         $legViews = [];

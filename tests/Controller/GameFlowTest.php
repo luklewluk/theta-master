@@ -155,6 +155,22 @@ final class GameFlowTest extends WebTestCase
         self::assertResponseStatusCodeSame(422);
     }
 
+    public function testLegsThatCancelOutAreAnalysedAndRefused(): void
+    {
+        $this->startGame();
+        $put = $this->client->request('GET', '/')->filter('.quote-bid button')->last()->attr('data-contract');
+        $legs = [['contract' => $put, 'quantity' => -1], ['contract' => $put, 'quantity' => 1]];
+
+        $analysis = $this->json('/api/analyze', ['legs' => $legs]);
+        self::assertSame('The legs cancel out: there is nothing to trade.', $analysis['order']['rejection']);
+        self::assertSame([], $analysis['legs']);
+        self::assertNull($analysis['curve']);
+
+        $this->client->jsonRequest('POST', '/api/order', ['legs' => $legs]);
+        self::assertResponseStatusCodeSame(422);
+        self::assertStringContainsString('cancel out', json_decode($this->client->getResponse()->getContent(), true)['message']);
+    }
+
     public function testNewGameShowsTheStockAndThePlanAndFoldsTheRest(): void
     {
         $crawler = $this->client->request('GET', '/new');

@@ -17,9 +17,10 @@ final class OrderExecutor
      */
     public static function preview(Portfolio $portfolio, MarketSnapshot $market, Commissions $commissions, array $legs): ExecutionPreview
     {
+        $requested = $legs;
         $legs = self::merge($legs);
         $marginBefore = MarginCalculator::requirement($portfolio->positions, $market);
-        $rejection = self::validate($market, $legs);
+        $rejection = [] === $legs && [] !== $requested ? 'The legs cancel out: there is nothing to trade.' : self::validate($market, $legs);
 
         $after = clone $portfolio;
         $fills = [];

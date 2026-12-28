@@ -360,6 +360,7 @@ export default class extends Controller {
         ];
         this.greeksTarget.replaceChildren(...greeks.map(([label, value]) => this.figure(label, value)));
 
+        this.chartTarget.hidden = !data.curve;
         if (data.curve) {
             this.mounted ??= mount(this.chartTarget);
             this.mounted.chart.setOption(payoffOption(data.curve), true);
@@ -371,8 +372,10 @@ export default class extends Controller {
             this.errorTarget.hidden = true;
         }
         this.submitTarget.disabled = !this.activeValue || Boolean(order.rejection) || this.previewLegs !== null;
-        this.submitTarget.textContent = `Send order, ${credit ? 'credit' : 'debit'} ${money(Math.abs(order.netCash))}`;
-        this.submitTarget.classList.toggle('credit', credit);
+        // No legs in the analysis: they cancel out.
+        const priced = data.legs.length > 0;
+        this.submitTarget.textContent = priced ? `Send order, ${credit ? 'credit' : 'debit'} ${money(Math.abs(order.netCash))}` : 'Send order';
+        this.submitTarget.classList.toggle('credit', priced && credit);
     }
 
     figure(label, value, cls = '') {
