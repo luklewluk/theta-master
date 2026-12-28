@@ -332,6 +332,13 @@ final class GameFlowTest extends WebTestCase
         self::assertSelectorTextNotContains('main', 'Hidden from you and drawn at random');
     }
 
+    public function testTheSetupSaysHowTheRealStocksWereChosen(): void
+    {
+        $crawler = $this->client->request('GET', '/new');
+
+        self::assertStringContainsString('companies that are large today', $crawler->filter('[data-setup-target="historicalOnly"]')->text());
+    }
+
     public function testHistoricalGameReportsAFailedDownload(): void
     {
         HistoryResponses::$fail = true;

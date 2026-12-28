@@ -84,6 +84,7 @@ The server's firewall closes port 22 to the internet. The deploy job adds a fire
 
 Limits:
 
+- The 42 stocks and funds are large today. Companies that failed are missing: Yahoo Finance has almost no data for delisted companies. Selling puts therefore looks safer in the game than it was.
 - Implied volatility does not rise before earnings or drop after them in historical games.
 - The game calendar has no market holidays.
 - Long-dated implied volatility can be high for stocks with large jumps.
