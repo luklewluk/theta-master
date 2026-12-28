@@ -362,9 +362,14 @@ final class Coach
             ])];
         }
         if ($profit >= $target) {
-            $findings[] = [Flag::Yellow, \sprintf('The trade made %s of the debit: consider taking it.', self::pct($profit)), array_filter([
+            $findings[] = [Flag::Yellow, \sprintf('The trade made %s of the %s: consider taking it.', self::pct($profit), $trade->profitBase()), array_filter([
                 new Suggestion(Stance::Aggressive, 'Let it run'),
                 $this->close(Stance::Neutral, $trade),
+            ])];
+        } elseif ($trade->risksMoreThanTheDebit() && $profit <= -0.5) {
+            $findings[] = [Flag::Yellow, \sprintf('The loss is %s of the max loss.', self::pct(-$profit)), array_filter([
+                new Suggestion(Stance::Aggressive, 'Hold to expiry: the risk is defined'),
+                $this->close(Stance::Defensive, $trade),
             ])];
         } elseif ($trade->dte <= self::MANAGE_DTE && $profit <= -0.5) {
             $findings[] = [Flag::Yellow, \sprintf('Half the debit is lost with %d days left, and time decay speeds up.', $trade->dte), array_filter([
@@ -373,7 +378,7 @@ final class Coach
             ])];
         }
         if ([] === $findings) {
-            $findings[] = [Flag::Green, \sprintf('%s of the debit so far, %d DTE.', self::pct($profit, true), $trade->dte), []];
+            $findings[] = [Flag::Green, \sprintf('%s of the %s so far, %d DTE.', self::pct($profit, true), $trade->profitBase(), $trade->dte), []];
         }
 
         return $findings;

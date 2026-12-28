@@ -21,6 +21,7 @@ use App\Tests\Support\MarketFixture;
 use App\Trading\Contract;
 use App\Trading\MarginCalculator;
 use App\Trading\Position;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 
 final class CoachTest extends TestCase
@@ -468,6 +469,52 @@ final class CoachTest extends TestCase
         self::assertSame(-1, $this->legs($this->suggestion($this->review($short)->items[1], 'Covered strangle'))[1][1], 'cash for one more lot only');
     }
 
+    #[TestWith([2.05, 510])]
+    #[TestWith([2.00, 500])]
+    public function testADoubleDiagonalForADebitIsMeasuredAgainstItsMaxLoss(float $longPrice, int $maxLoss): void
+    {
+        // $5 between the strikes, shorts at 2.00: the debit is $10 or $0.
+        $game = CoachFixture::game(state: MarketFixture::state(spot: 130));
+        $pnl = $this->openDoubleDiagonal($game, 2.00, $longPrice);
+        self::assertLessThan(-0.5 * $maxLoss, $pnl);
+
+        $trade = $this->review($game)->items[1];
+
+        self::assertSame(Flag::Yellow, $trade->flag);
+        self::assertSame(\sprintf('The loss is %d%% of the max loss.', round(-$pnl / $maxLoss * 100)), $trade->reasons[0]);
+        self::assertStringEndsWith(\sprintf('(−%d%% of the max loss)', round(-$pnl / $maxLoss * 100)), $trade->metrics['P&L']);
+        self::assertSame('$'.$maxLoss, $trade->metrics['Max loss']);
+        self::assertCount(4, $this->stance($trade, Stance::Defensive)->legs, 'close the trade');
+    }
+
+    public function testAProfitAboveASmallDebitIsNotATarget(): void
+    {
+        $game = CoachFixture::game(state: MarketFixture::state(vol: 0.5));
+        $pnl = $this->openDoubleDiagonal($game, 2.00, 2.05);
+        self::assertGreaterThan(10, $pnl, 'more than the whole debit');
+        self::assertLessThan(Coach::SHORT_PROFIT_TARGET * 510, $pnl);
+
+        $trade = $this->review($game)->items[1];
+
+        self::assertSame(Flag::Green, $trade->flag);
+        self::assertStringStartsWith(\sprintf('+%d%% of the max loss so far, ', round($pnl / 510 * 100)), $trade->reasons[0]);
+    }
+
+    public function testACalendarIsMeasuredAgainstItsDebit(): void
+    {
+        $game = CoachFixture::game();
+        $front = CoachFixture::option($game, OptionRight::Call, 100, 45);
+        $back = CoachFixture::option($game, OptionRight::Call, 100, 75);
+        $value = 100 * ($game->snapshot()->quote($back)->bid - $game->snapshot()->quote($front)->ask);
+        CoachFixture::open($game, $front, -1, 2.00);
+        CoachFixture::open($game, $back, 1, 2.00 + $value / 100 / 1.30);
+
+        $trade = $this->review($game)->items[1];
+
+        self::assertSame(Flag::Yellow, $trade->flag);
+        self::assertSame('The trade made 30% of the debit: consider taking it.', $trade->reasons[0]);
+    }
+
     public function testTheGoalDeltaFollowsTheDirection(): void
     {
         $game = CoachFixture::game(TradingGoal::Acquire, Direction::Bearish);
@@ -657,6 +704,26 @@ final class CoachTest extends TestCase
         $credit = $pnl - $this->closeCash($game);
         CoachFixture::open($game, $long, 1, $bid);
         CoachFixture::open($game, CoachFixture::option($game, OptionRight::Put, 90, 45), -2, ($credit / Contract::MULTIPLIER + $bid) / 2);
+    }
+
+    /**
+     * Sells the 90 put and the 110 call at about 45 days and buys the 85 put and the 115 call a month later.
+     *
+     * @return float P&L of closing the trade at the bid and ask of today
+     */
+    private function openDoubleDiagonal(Game $game, float $shortPrice, float $longPrice): float
+    {
+        $pnl = 0.0;
+        foreach ([[OptionRight::Put, 90, 85], [OptionRight::Call, 110, 115]] as [$right, $short, $long]) {
+            $front = CoachFixture::option($game, $right, $short, 45);
+            $back = CoachFixture::option($game, $right, $long, 75);
+            self::assertSame([(float) $short, (float) $long], [$front->strike, $back->strike]);
+            CoachFixture::open($game, $front, -1, $shortPrice);
+            CoachFixture::open($game, $back, 1, $longPrice);
+            $pnl += 100 * ($shortPrice - $game->snapshot()->quote($front)->ask + $game->snapshot()->quote($back)->bid - $longPrice);
+        }
+
+        return $pnl;
     }
 
     /** The suggestion whose legs sit in two expiries. */

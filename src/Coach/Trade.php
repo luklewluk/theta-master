@@ -52,20 +52,31 @@ final readonly class Trade
         return null !== $this->maxProfit && $this->maxProfit > 0.005 ? $this->maxProfit : $this->openCash;
     }
 
-    /** P&L as a fraction of the debit paid, or of what a credit trade can make. */
+    /** A debit trade whose long strikes do not cover its short strikes, such as a double diagonal. */
+    public function risksMoreThanTheDebit(): bool
+    {
+        return !$this->isCredit() && null !== $this->maxLoss && $this->maxLoss > -$this->openCash + 0.005;
+    }
+
+    /** P&L as a fraction of what a credit trade can make, or of what a debit trade can lose. */
     public function profitPct(): ?float
     {
-        if (abs($this->openCash) <= 0.005) {
+        if (abs($this->openCash) <= 0.005 && !$this->risksMoreThanTheDebit()) {
             return null;
         }
 
-        return $this->pnl() / ($this->isCredit() ? $this->maxGain() : -$this->openCash);
+        return $this->pnl() / match (true) {
+            $this->isCredit() => $this->maxGain(),
+            $this->risksMoreThanTheDebit() => $this->maxLoss,
+            default => -$this->openCash,
+        };
     }
 
-    /** What profitPct() is a fraction of: 'debit', 'credit' or 'max profit'. */
+    /** What profitPct() is a fraction of: 'debit', 'max loss', 'credit' or 'max profit'. */
     public function profitBase(): string
     {
         return match (true) {
+            $this->risksMoreThanTheDebit() => 'max loss',
             !$this->isCredit() => 'debit',
             abs($this->maxGain() - $this->openCash) > 0.005 => 'max profit',
             default => 'credit',
